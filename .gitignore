@@ -1,0 +1,9 @@
+build/
+out/
+vcpkg_installed/
+.vs/
+.cache/
+*.db
+*.db-journal
+data/
+CMakeUserPresets.json

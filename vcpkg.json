@@ -1,0 +1,14 @@
+{
+  "name": "lab02-note-sharing",
+  "version-string": "0.1.0",
+  "builtin-baseline": "27c5bb0a5135fc82649f2634cf0488342fd3b058",
+  "dependencies": [
+    "openssl",
+    "sqlite3",
+    "cpp-httplib",
+    "jwt-cpp",
+    "cli11",
+    "nlohmann-json",
+    "gtest"
+  ]
+}
