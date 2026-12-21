@@ -1,4 +1,9 @@
-add_executable(lab02_tests test_toolchain.cpp)
+add_executable(lab02_tests
+  test_toolchain.cpp
+  crypto/test_primitives.cpp
+  crypto/test_chunked.cpp
+  crypto/test_keywrap.cpp
+)
 target_link_libraries(lab02_tests PRIVATE
   crypto
   GTest::gtest
