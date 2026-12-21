@@ -40,6 +40,12 @@ std::size_t read_some(std::istream& in, std::uint8_t* buf, std::size_t n) {
   return static_cast<std::size_t>(in.gcount());
 }
 
+// badbit = loi doc that su (khac voi EOF). Phai chan lai: neu coi la EOF thi
+// encrypt_stream se tao ra mot tep ma hoa "hop le" nhung bi cat cut.
+void check_input(std::istream& in) {
+  if (in.bad()) detail::fail(ErrorCode::InternalError, "input stream read failed");
+}
+
 void write_all(std::ostream& out, const std::uint8_t* p, std::size_t n) {
   out.write(reinterpret_cast<const char*>(p), static_cast<std::streamsize>(n));
   if (!out) detail::fail(ErrorCode::InternalError, "output stream write failed");
@@ -131,7 +137,9 @@ void encrypt_stream(ByteView key, std::istream& in, std::ostream& out, std::uint
   SecureBytes buf(chunk_size);
   for (;;) {
     const std::size_t got = read_some(in, buf.data(), chunk_size);
+    check_input(in);
     const bool is_last = (in.peek() == std::istream::traits_type::eof());
+    check_input(in);
     const Bytes ct = enc.encrypt_chunk(ByteView(buf.data(), got), is_last);
     write_all(out, ct.data(), ct.size());
     if (is_last) break;
@@ -140,7 +148,9 @@ void encrypt_stream(ByteView key, std::istream& in, std::ostream& out, std::uint
 
 void decrypt_stream(ByteView key, std::istream& in, std::ostream& out) {
   Bytes header(ChunkHeader::kSerializedSize);
-  if (read_some(in, header.data(), header.size()) != header.size()) {
+  const std::size_t hgot = read_some(in, header.data(), header.size());
+  check_input(in);
+  if (hgot != header.size()) {
     detail::fail(ErrorCode::MalformedData, "encrypted note too short (header)");
   }
   ChunkDecryptor dec(key, header);
@@ -149,11 +159,14 @@ void decrypt_stream(ByteView key, std::istream& in, std::ostream& out) {
   bool first = true;
   for (;;) {
     const std::size_t got = read_some(in, buf.data(), full);
+    check_input(in);
     if (got == 0 && first) detail::fail(ErrorCode::AuthFailed, "encrypted note truncated (no chunks)");
     first = false;
     const bool is_last = (in.peek() == std::istream::traits_type::eof());
-    const Bytes pt = dec.decrypt_chunk(ByteView(buf.data(), got), is_last);
+    check_input(in);
+    Bytes pt = dec.decrypt_chunk(ByteView(buf.data(), got), is_last);
     write_all(out, pt.data(), pt.size());
+    secure_wipe(pt.data(), pt.size());
     if (is_last) break;
   }
 }

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include <sstream>
+#include <streambuf>
 
 #include "test_util.h"
 
@@ -162,4 +163,43 @@ TEST(Chunked, EncryptorEnforcesChunkRules) {
   EXPECT_CRYPTO_ERROR(ChunkEncryptor(key, 0), ErrorCode::InvalidArgument);
   EXPECT_CRYPTO_ERROR(ChunkEncryptor(key, kMaxChunkSize + 1), ErrorCode::InvalidArgument);
   EXPECT_CRYPTO_ERROR(ChunkEncryptor(Bytes(16, 0), kCs), ErrorCode::InvalidArgument);
+}
+
+namespace {
+// Luong nguon phuc vu het du lieu roi bao loi doc (badbit), khong phai EOF.
+class FailingBuf : public std::streambuf {
+ public:
+  explicit FailingBuf(std::string d) : data_(std::move(d)) {}
+
+ protected:
+  int_type underflow() override {
+    if (!served_) {
+      served_ = true;
+      setg(&data_[0], &data_[0], &data_[0] + data_.size());
+      return traits_type::to_int_type(data_[0]);
+    }
+    throw std::ios_base::failure("simulated read error");
+  }
+
+ private:
+  std::string data_;
+  bool served_ = false;
+};
+}  // namespace
+
+TEST(Chunked, StreamReadErrorIsNotMistakenForEof) {
+  const Bytes key = random_bytes(32);
+  {  // Neu coi loi doc la EOF, encrypt_stream se tao ra tep "hop le" nhung bi cut.
+    FailingBuf buf(std::string(40, 'x'));
+    std::istream in(&buf);
+    std::ostringstream out;
+    EXPECT_CRYPTO_ERROR(encrypt_stream(key, in, out, kCs), ErrorCode::InternalError);
+  }
+  {
+    const Bytes enc = encrypt_buffer(key, random_bytes(40), kCs);
+    FailingBuf buf(std::string(enc.begin(), enc.end()));
+    std::istream in(&buf);
+    std::ostringstream out;
+    EXPECT_CRYPTO_ERROR(decrypt_stream(key, in, out), ErrorCode::InternalError);
+  }
 }

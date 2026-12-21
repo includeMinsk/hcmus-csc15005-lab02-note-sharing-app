@@ -19,8 +19,8 @@ void check_len(std::size_t n, const char* what) {
 
 namespace detail {
 
-void aead_decrypt_raw(ByteView key, ByteView nonce, ByteView aad, ByteView ct,
-                      std::uint8_t* out) {
+static void aead_decrypt_impl(ByteView key, ByteView nonce, ByteView aad, ByteView ct,
+                              std::uint8_t* out) {
   require_size(key, kKeySize, "AES-256-GCM key");
   require_size(nonce, kAesGcmNonceSize, "AES-GCM nonce");
   if (ct.size() < kAesGcmTagSize) fail(ErrorCode::MalformedData, "ciphertext shorter than GCM tag");
@@ -52,6 +52,18 @@ void aead_decrypt_raw(ByteView key, ByteView nonce, ByteView aad, ByteView ct,
   if (EVP_DecryptFinal_ex(ctx.get(), tmp, &len) <= 0) {
     ERR_clear_error();
     fail(ErrorCode::AuthFailed, "authentication failed (wrong key, wrong aad, or data modified)");
+  }
+}
+
+// Neu bat ky buoc nao that bai (dac biet sai tag), xoa ban ro chua duoc xac thuc
+// ma EVP_DecryptUpdate da ghi vao `out` truoc khi ne loi.
+void aead_decrypt_raw(ByteView key, ByteView nonce, ByteView aad, ByteView ct,
+                      std::uint8_t* out) {
+  try {
+    aead_decrypt_impl(key, nonce, aad, ct, out);
+  } catch (...) {
+    if (ct.size() > kAesGcmTagSize) secure_wipe(out, ct.size() - kAesGcmTagSize);
+    throw;
   }
 }
 

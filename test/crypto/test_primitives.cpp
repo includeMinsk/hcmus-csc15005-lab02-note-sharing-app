@@ -1,5 +1,7 @@
 #include <gtest/gtest.h>
 
+#include <climits>
+
 #include "test_util.h"
 
 using namespace crypto;
@@ -225,4 +227,16 @@ TEST(SecureBytes, MoveSemantics) {
   const SecureBytes c = random_secure(8);
   const SecureBytes d = c.clone();
   EXPECT_TRUE(constant_time_equal(c, d));
+}
+
+TEST(Random, RejectsAbsurdSize) {
+  EXPECT_CRYPTO_ERROR(random_bytes(static_cast<std::size_t>(INT_MAX) + 1), ErrorCode::InvalidArgument);
+  EXPECT_CRYPTO_ERROR(random_secure(static_cast<std::size_t>(INT_MAX) + 1), ErrorCode::InvalidArgument);
+}
+
+TEST(X25519, FingerprintRequiresRaw32Bytes) {
+  EXPECT_CRYPTO_ERROR(fingerprint(Bytes(31, 1)), ErrorCode::InvalidArgument);
+  EXPECT_CRYPTO_ERROR(fingerprint(Bytes(33, 1)), ErrorCode::InvalidArgument);
+  const Bytes pk = x25519_generate().public_key;
+  EXPECT_CRYPTO_ERROR(fingerprint(bytes_of(base64url_encode(pk))), ErrorCode::InvalidArgument);  // nham base64url
 }

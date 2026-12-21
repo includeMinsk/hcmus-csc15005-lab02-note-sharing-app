@@ -8,6 +8,9 @@
 namespace crypto {
 
 Bytes random_bytes(std::size_t n) {
+  if (n > static_cast<std::size_t>(INT_MAX)) {
+    detail::fail(ErrorCode::InvalidArgument, "random size too large");
+  }
   Bytes out(n);
   if (n > 0 && RAND_bytes(out.data(), static_cast<int>(n)) != 1) {
     detail::fail_ossl(ErrorCode::RandomFailed, "RAND_bytes failed");
@@ -16,6 +19,9 @@ Bytes random_bytes(std::size_t n) {
 }
 
 SecureBytes random_secure(std::size_t n) {
+  if (n > static_cast<std::size_t>(INT_MAX)) {
+    detail::fail(ErrorCode::InvalidArgument, "random size too large");
+  }
   SecureBytes out(n);
   if (n > 0 && RAND_bytes(out.data(), static_cast<int>(n)) != 1) {
     detail::fail_ossl(ErrorCode::RandomFailed, "RAND_bytes failed");

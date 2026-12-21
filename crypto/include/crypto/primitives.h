@@ -59,7 +59,8 @@ Bytes x25519_public_from_private(ByteView private_key);
 // Bi mat chung 32 byte. Nem InvalidArgument neu khoa cong khai la diem bac thap (ket qua toan 0).
 SecureBytes x25519_shared_secret(ByteView my_private_key, ByteView peer_public_key);
 
-// Fingerprint = SHA-256(khoa cong khai), hien thi dang hex 64 ky tu chia nhom 4
+// Fingerprint = SHA-256(khoa cong khai THO 32 byte, khong phai chuoi base64url; sai do dai
+// -> InvalidArgument), hien thi dang hex 64 ky tu chia nhom 4
 // ("ab12 cd34 ..."), de hai nguoi doc so sanh qua kenh ngoai (G0 muc 5).
 std::string fingerprint(ByteView public_key);
 

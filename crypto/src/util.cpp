@@ -28,6 +28,7 @@ std::string hex_encode(ByteView data) {
 }
 
 std::string fingerprint(ByteView public_key) {
+  detail::require_size(public_key, kX25519KeySize, "fingerprint input (raw X25519 public key)");
   const std::string hex = hex_encode(sha256(public_key));
   std::string out;
   out.reserve(hex.size() + hex.size() / 4);
