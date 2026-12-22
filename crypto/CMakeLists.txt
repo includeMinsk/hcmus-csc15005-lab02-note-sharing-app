@@ -7,6 +7,7 @@ add_library(crypto STATIC
   src/x25519.cpp
   src/chunked.cpp
   src/keywrap.cpp
+  src/e2e.cpp
 )
 target_include_directories(crypto PUBLIC include)
 target_link_libraries(crypto PUBLIC OpenSSL::Crypto)
