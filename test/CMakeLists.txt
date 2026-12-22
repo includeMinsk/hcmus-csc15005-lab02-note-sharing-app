@@ -7,6 +7,7 @@ add_executable(lab02_tests
 )
 target_link_libraries(lab02_tests PRIVATE
   crypto
+  server_core
   GTest::gtest
   GTest::gtest_main)
 
