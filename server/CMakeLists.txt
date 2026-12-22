@@ -1,5 +1,6 @@
 add_library(server_core STATIC
   db.cpp
+  notes_api.cpp
   validation.cpp
 )
 
@@ -7,6 +8,7 @@ target_include_directories(server_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 
 target_link_libraries(server_core PUBLIC
   crypto
+  httplib::httplib
   unofficial::sqlite3::sqlite3
   nlohmann_json::nlohmann_json)
 
