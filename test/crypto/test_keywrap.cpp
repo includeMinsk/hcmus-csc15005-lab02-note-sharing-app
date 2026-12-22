@@ -58,7 +58,7 @@ TEST(KeyWrap, E2eFlowWithX25519AndHkdf) {
   Bytes salt = eph.public_key;
   salt.insert(salt.end(), recipient.public_key.begin(), recipient.public_key.end());
   SecureBytes shared = x25519_shared_secret(eph.private_key, recipient.public_key);
-  SecureBytes session = hkdf_sha256(shared, salt, std::string_view("nk-e2e"));
+  SecureBytes session = hkdf_sha256(shared, salt, kE2eHkdfInfo);
   const Bytes packet = wrap_key(session, nk, KeyPurpose::NoteKeyE2E, "msg-1");
   shared.wipe();
   session.wipe();
@@ -67,7 +67,7 @@ TEST(KeyWrap, E2eFlowWithX25519AndHkdf) {
 
   // Nguoi nhan
   SecureBytes shared2 = x25519_shared_secret(recipient.private_key, eph.public_key);
-  SecureBytes session2 = hkdf_sha256(shared2, salt, std::string_view("nk-e2e"));
+  SecureBytes session2 = hkdf_sha256(shared2, salt, kE2eHkdfInfo);
   const SecureBytes got = unwrap_key(session2, packet, KeyPurpose::NoteKeyE2E, "msg-1");
   EXPECT_TRUE(constant_time_equal(got, nk));
 }
