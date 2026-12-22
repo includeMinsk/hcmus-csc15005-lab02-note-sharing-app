@@ -3,6 +3,7 @@ add_executable(lab02_tests
   crypto/test_primitives.cpp
   crypto/test_chunked.cpp
   crypto/test_keywrap.cpp
+  crypto/test_account.cpp
 )
 target_link_libraries(lab02_tests PRIVATE
   crypto
