@@ -3,6 +3,7 @@ add_executable(lab02_tests
   crypto/test_primitives.cpp
   crypto/test_chunked.cpp
   crypto/test_keywrap.cpp
+  crypto/test_account.cpp
   server/test_A1.cpp
   server/test_C1.cpp
 )
