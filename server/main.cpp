@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 #include <string>
 
+#include "auth.h"
 #include "crypto/toolchain.h"
 #include "db.h"
 
@@ -50,12 +51,20 @@ int main() {
   const std::string port_str = env_or("SERVER_PORT", "8080");
   int port = 8080;
   if (!parse_port(port_str, port)) {
-    std::cerr << "SERVER_PORT khong hop le: " << port_str << " (phai trong khoang 1..65535)\n";
+    std::cerr << "SERVER_PORT khong hop le: " << port_str
+              << " (phai trong khoang 1..65535)\n";
     return 1;
   }
 
   const std::string db_path = env_or("DB_PATH", "data/notes.db");
   const std::string blob_dir = env_or("BLOB_DIR", "data/blobs");
+  const std::string pepper = env_or("SERVER_PEPPER", "");
+  const std::string jwt_secret = env_or("JWT_SECRET", "");
+  if (pepper.empty() || jwt_secret.size() < 32) {
+    std::cerr
+        << "Can dat bien moi truong SERVER_PEPPER va JWT_SECRET (>= 32 byte).\n";
+    return 1;
+  }
 
   server_db::Database db;
   std::string err;
@@ -76,12 +85,17 @@ int main() {
                    {"openssl", crypto::openssl_version()}});
   });
 
+  // A2: Dang ky /api/auth/salt, /api/auth/register, /api/auth/login
+  server_auth::AuthService auth(db, {pepper, jwt_secret, 3600});
+  auth.register_routes(svr);
+
   svr.set_error_handler([](const httplib::Request&, httplib::Response& res) {
     if (!res.body.empty()) return;
     if (res.status == 404) {
       send_error(res, 404, "not_found", "Endpoint khong ton tai.");
     } else if (res.status == 413) {
-      send_error(res, 413, "payload_too_large", "Du lieu vuot gioi han 51 MiB.");
+      send_error(res, 413, "payload_too_large",
+                 "Du lieu vuot gioi han 51 MiB.");
     } else {
       send_error(res, res.status, "http_error", "Yeu cau khong hop le.");
     }
