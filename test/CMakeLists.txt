@@ -3,9 +3,11 @@ add_executable(lab02_tests
   crypto/test_primitives.cpp
   crypto/test_chunked.cpp
   crypto/test_keywrap.cpp
+  server/test_A1.cpp
 )
 target_link_libraries(lab02_tests PRIVATE
   crypto
+  server_core
   GTest::gtest
   GTest::gtest_main)
 
