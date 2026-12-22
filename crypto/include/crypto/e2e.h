@@ -46,18 +46,9 @@ inline constexpr std::size_t kE2ePublicKeyB64Length = 43;       // 32 byte -> 43
 inline constexpr std::size_t kE2eWrappedKeyB64Length = 80;      // 60 byte -> 80 ky tu base64url
 
 // ---- ID tin nhan E2E (msg_id do client sinh truoc khi boc NK) ----
+// Uy quyen cho new_object_id / is_valid_object_id cua B2 (16 byte CSPRNG -> 22 ky tu base64url).
 std::string new_e2e_msg_id();
 bool is_valid_e2e_msg_id(std::string_view msg_id);
-
-// ---- Tao salt va dan xuat khoa phien E2E ----
-// salt = eph_public_key(32) || recipient_public_key(32). Sai kich thuoc -> InvalidArgument.
-Bytes make_e2e_hkdf_salt(ByteView eph_public_key, ByteView recipient_public_key);
-
-// Tinh bi mat chung X25519 roi dan xuat khoa phien 32 byte qua HKDF-SHA256.
-// Bi mat chung trung gian duoc xoa ngay (wipe) truoc khi ham tra ve.
-// Khoa sai kich thuoc hoac diem bac thap (ket qua toan 0) -> Error(InvalidArgument).
-SecureBytes derive_e2e_session_key(ByteView my_private_key, ByteView peer_public_key,
-                                   ByteView eph_public_key, ByteView recipient_public_key);
 
 // ---- Goi E2E dang nhi phan ----
 struct E2eEnvelope {
@@ -69,14 +60,16 @@ struct E2eEnvelope {
 // Phia gui: sinh cap khoa X25519 tam, dan xuat khoa phien, boc note_key (32 byte),
 // roi xoa ngay khoa rieng tam, bi mat chung va khoa phien khoi RAM.
 // Neu msg_id de rong, ham tu sinh msg_id moi bang new_e2e_msg_id().
+// Luu y cho D2: LUON lay `env.msg_id` tra ve de gui len server (khop AAD cua wrapped_nk).
 // Sai kich thuoc khoa / msg_id sai dinh dang / diem bac thap -> Error(InvalidArgument).
 E2eEnvelope e2e_seal_note_key(ByteView note_key, ByteView recipient_public_key,
                               std::string_view msg_id = {});
 
 // Phia nhan: tinh lai khoa phien tu recipient_private_key va eph_public_key, mo boc wrapped_nk
 // voi msg_id, roi xoa ngay bi mat chung va khoa phien khoi RAM.
-// Sai kich thuoc khoa / msg_id sai dinh dang / diem bac thap -> Error(InvalidArgument).
-// wrapped_nk khac 60 byte -> Error(MalformedData).
+// recipient_private_key sai kich thuoc (loi phia goi) -> Error(InvalidArgument).
+// Du lieu tu server sai dinh dang (eph_public_key sai kich thuoc hoac diem bac thap,
+// wrapped_nk khac 60 byte, msg_id khong phai 22 ky tu base64url chuan) -> Error(MalformedData).
 // Sai khoa nhan / sai msg_id / du lieu bi sua -> Error(AuthFailed).
 SecureBytes e2e_open_note_key(ByteView recipient_private_key, ByteView eph_public_key,
                               ByteView wrapped_nk, std::string_view msg_id);
