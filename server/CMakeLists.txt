@@ -2,6 +2,7 @@ add_library(server_core STATIC
   db.cpp
   validation.cpp
   auth.cpp
+  notes_api.cpp
 )
 
 target_include_directories(server_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

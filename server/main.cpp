@@ -5,11 +5,13 @@
 #include <exception>
 #include <iostream>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 
 #include "auth.h"
 #include "crypto/toolchain.h"
 #include "db.h"
+#include "notes_api.h"
 
 namespace {
 
@@ -75,7 +77,7 @@ int main() {
 
   httplib::Server svr;
   // 51 MiB de du cho file goc 50 MiB + header 17 byte + 16 byte tag moi khoi 64 KiB (~13 KB).
-  svr.set_payload_max_length(51ULL * 1024ULL * 1024ULL);
+  svr.set_payload_max_length(server_api::kMaxNoteBlobBytes);
 
   svr.Get("/health", [&db](const httplib::Request&, httplib::Response& res) {
     const bool ok = db.ping();
@@ -88,6 +90,15 @@ int main() {
   // A2: Dang ky /api/auth/salt, /api/auth/register, /api/auth/login
   server_auth::AuthService auth(db, {pepper, jwt_secret, 3600});
   auth.register_routes(svr);
+
+  // C1: Noi middleware JWT bat buoc cua A2 vao API ghi chu
+  server_api::Authenticator require_auth =
+      [&auth](const httplib::Request& req) -> std::optional<std::string> {
+    auto r = auth.authenticate_request(req, /*required=*/true);
+    if (!r.ok) return std::nullopt;
+    return r.user_id;
+  };
+  server_api::register_note_routes(svr, db, require_auth);
 
   svr.set_error_handler([](const httplib::Request&, httplib::Response& res) {
     if (!res.body.empty()) return;
