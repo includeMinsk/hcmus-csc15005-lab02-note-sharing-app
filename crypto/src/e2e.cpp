@@ -3,9 +3,7 @@
 
 #include <string>
 
-#if __has_include("crypto/account.h")
 #include "crypto/account.h"
-#endif
 #include "crypto/keywrap.h"
 #include "crypto/primitives.h"
 #include "internal.h"
