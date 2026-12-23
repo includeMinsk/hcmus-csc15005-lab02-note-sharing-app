@@ -10,6 +10,7 @@
 
 #include "crypto/toolchain.h"
 #include "db.h"
+#include "e2e_api.h"
 #include "notes_api.h"
 
 namespace
@@ -90,10 +91,12 @@ int main()
                    {"openssl", crypto::openssl_version()}}); });
 
   // A2 will supply the JWT-backed user identity here. Until then, deny note
-  // operations rather than shipping a fake-token authentication bypass.
-  server_api::register_note_routes(
-      svr, db, [](const httplib::Request &) -> std::optional<std::string>
-      { return std::nullopt; });
+  // and E2E operations rather than shipping a fake-token authentication bypass.
+  const server_api::Authenticator deny_until_a2 =
+      [](const httplib::Request &) -> std::optional<std::string>
+      { return std::nullopt; };
+  server_api::register_note_routes(svr, db, deny_until_a2);
+  server_api::register_e2e_routes(svr, db, deny_until_a2);
 
   svr.set_error_handler([](const httplib::Request &, httplib::Response &res)
                         {

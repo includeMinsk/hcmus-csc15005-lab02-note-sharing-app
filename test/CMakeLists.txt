@@ -7,6 +7,7 @@ add_executable(lab02_tests
   crypto/test_account.cpp
   server/test_A1.cpp
   server/test_C1.cpp
+  server/test_D2.cpp
 )
 target_link_libraries(lab02_tests PRIVATE
   crypto
