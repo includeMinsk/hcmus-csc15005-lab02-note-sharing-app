@@ -8,10 +8,13 @@ add_executable(lab02_tests
   server/test_A1.cpp
   server/test_A2.cpp
   server/test_C1.cpp
+  client/test_A3_session.cpp
+  client/test_A3_flow.cpp
 )
 target_link_libraries(lab02_tests PRIVATE
   crypto
   server_core
+  client_core
   httplib::httplib
   GTest::gtest
   GTest::gtest_main)
