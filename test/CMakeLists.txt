@@ -6,6 +6,7 @@ add_executable(lab02_tests
   crypto/test_e2e.cpp
   crypto/test_account.cpp
   server/test_A1.cpp
+  server/test_A2.cpp
   server/test_C1.cpp
   server/test_D2.cpp
 )
