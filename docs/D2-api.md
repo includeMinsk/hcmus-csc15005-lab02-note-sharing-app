@@ -37,5 +37,6 @@ Tất cả các route dưới đây đều yêu cầu xác thực JWT hợp lệ
 - `username` không hợp lệ (ngoài `3..64` ký tự `[a-zA-Z0-9_.-]`), `id`/`note_id`/`msg_id` không phải canonical ID 22 ký tự, `eph_pk` sai định dạng hoặc toàn 0, `wrapped_nk` không phải 80 ký tự base64url chuẩn: `400`.
 - Trùng `id` (`msg_id`) khi gửi gói E2E: `409`.
 - Không tìm thấy `username` người nhận, không tìm thấy ghi chú của người gửi (hoặc ghi chú của người khác / chưa upload blob), hoặc gói `msg_id` không tồn tại / không thuộc hộp thư của người gọi: **`404`** (không trả `403` để tránh lộ sự tồn tại của ghi chú hay thư của người khác).
+- Lỗi truy vấn cơ sở dữ liệu ở cả bốn route: `500` (`database_error`), không trả `404` để client không hiểu nhầm là dữ liệu đã bị xóa.
+- Blob bị mất hoặc sai kích thước so với `notes.size_bytes`: `404` (`blob_not_found`).
 - Khi chủ sở hữu xóa ghi chú qua `DELETE /api/notes/{id}` (`C1`), ràng buộc `ON DELETE CASCADE` tự động xóa các bản ghi `e2e_msgs` liên quan cùng file blob trên đĩa; người nhận truy cập sau đó sẽ nhận `404`.
-

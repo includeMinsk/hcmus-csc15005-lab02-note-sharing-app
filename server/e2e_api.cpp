@@ -414,13 +414,12 @@ void register_e2e_routes(httplib::Server& server, server_db::Database& db,
                  return;
                }
 
-               struct TargetBlob {
-                 std::string note_id;
-                 std::int64_t size_bytes = -1;
-               };
+               enum class LookupStatus { kOk, kNotFound, kDbError };
+               std::string note_id;
+               std::int64_t size_bytes = -1;
 
-               const auto target =
-                   db.with_db([&](sqlite3* conn) -> std::optional<TargetBlob> {
+               const auto status =
+                   db.with_db([&](sqlite3* conn) {
                      Statement stmt(
                          conn,
                          "SELECT n.id, n.size_bytes "
@@ -429,21 +428,29 @@ void register_e2e_routes(httplib::Server& server, server_db::Database& db,
                          "WHERE m.id = ?1 AND m.recipient_id = ?2 "
                          "AND n.size_bytes >= 0;");
                      if (!stmt || !bind_text(stmt.get(), 1, msg_id) ||
-                         !bind_text(stmt.get(), 2, *recipient_id) ||
-                         sqlite3_step(stmt.get()) != SQLITE_ROW) {
-                       return std::nullopt;
+                         !bind_text(stmt.get(), 2, *recipient_id)) {
+                       return LookupStatus::kDbError;
                      }
-                     return TargetBlob{col_text(stmt.get(), 0),
-                                       sqlite3_column_int64(stmt.get(), 1)};
+                     const int rc = sqlite3_step(stmt.get());
+                     if (rc == SQLITE_DONE) return LookupStatus::kNotFound;
+                     if (rc != SQLITE_ROW) return LookupStatus::kDbError;
+                     note_id = col_text(stmt.get(), 0);
+                     size_bytes = sqlite3_column_int64(stmt.get(), 1);
+                     return LookupStatus::kOk;
                    });
 
-               if (!target.has_value()) {
+               if (status == LookupStatus::kDbError) {
+                 send_error(res, 500, "database_error",
+                            "Khong truy van duoc goi chia se E2E.");
+                 return;
+               }
+               if (status == LookupStatus::kNotFound) {
                  send_error(res, 404, "not_found",
                             "Khong tim thay goi chia se E2E.");
                  return;
                }
 
-               const auto path = db.blob_path_for(target->note_id);
+               const auto path = db.blob_path_for(note_id);
                if (!path.has_value()) {
                  send_error(res, 500, "blob_path_error",
                             "Duong dan blob khong hop le.");
@@ -453,7 +460,7 @@ void register_e2e_routes(httplib::Server& server, server_db::Database& db,
                std::error_code ec;
                const auto file_size = std::filesystem::file_size(*path, ec);
                if (ec || file_size > max_blob_bytes ||
-                   file_size != static_cast<std::uintmax_t>(target->size_bytes)) {
+                   file_size != static_cast<std::uintmax_t>(size_bytes)) {
                  send_error(res, 404, "blob_not_found",
                             "Khong tim thay blob day du.");
                  return;
@@ -476,4 +483,3 @@ void register_e2e_routes(httplib::Server& server, server_db::Database& db,
 }
 
 }  // namespace server_api
-

@@ -7,9 +7,11 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "auth.h"
 #include "crypto/crypto.h"
 #include "db.h"
 #include "e2e_api.h"
@@ -456,6 +458,206 @@ TEST_F(E2eApiTest, ValidatesAuthenticationMediaTypesAndPayloadFormats) {
       "/api/e2e/inbox/" + crypto::new_e2e_msg_id() + "/blob", headers_for(bob_));
   ASSERT_NE(missing_blob_id, nullptr);
   EXPECT_EQ(missing_blob_id->status, 404);
+}
+
+bool exec_sql(server_db::Database& db, const std::string& sql) {
+  return db.with_db([&](sqlite3* conn) {
+    return sqlite3_exec(conn, sql.c_str(), nullptr, nullptr, nullptr) ==
+           SQLITE_OK;
+  });
+}
+
+TEST_F(E2eApiTest, DatabaseErrorsReturn500InsteadOf404) {
+  ASSERT_TRUE(exec_sql(*db_, "ALTER TABLE e2e_msgs RENAME TO e2e_msgs_broken;"));
+  auto inbox = client_->Get("/api/e2e/inbox", headers_for(bob_));
+  ASSERT_NE(inbox, nullptr);
+  EXPECT_EQ(inbox->status, 500);
+  auto blob = client_->Get("/api/e2e/inbox/" + crypto::new_e2e_msg_id() + "/blob",
+                           headers_for(bob_));
+  ASSERT_NE(blob, nullptr);
+  EXPECT_EQ(blob->status, 500);
+  EXPECT_EQ(json::parse(blob->body)["error"], "database_error");
+
+  ASSERT_TRUE(exec_sql(*db_, "ALTER TABLE users RENAME TO users_broken;"));
+  auto key = client_->Get("/api/users/bob/public-key", headers_for(alice_));
+  ASSERT_NE(key, nullptr);
+  EXPECT_EQ(key->status, 500);
+}
+
+TEST_F(E2eApiTest, InboxIsNewestFirstAndDamagedBlobIsNotServed) {
+  const crypto::SecureBytes nk = crypto::generate_note_key();
+  const std::string note_id = create_uploaded_note(
+      alice_, nk, "enc-name", crypto::encrypt_buffer(nk, crypto::Bytes(10, 7)));
+  ASSERT_FALSE(note_id.empty());
+
+  std::vector<std::string> ids;
+  for (int i = 0; i < 3; ++i) {
+    const auto wire =
+        crypto::e2e_to_wire(crypto::e2e_seal_note_key(nk, bob_.public_key));
+    const json body{{"id", wire.msg_id},
+                    {"note_id", note_id},
+                    {"recipient", "bob"},
+                    {"eph_pk", wire.eph_pk},
+                    {"wrapped_nk", wire.wrapped_nk}};
+    auto sent = client_->Post("/api/e2e/send", headers_for(alice_), body.dump(),
+                              "application/json");
+    ASSERT_NE(sent, nullptr);
+    ASSERT_EQ(sent->status, 201);
+    ids.push_back(wire.msg_id);
+  }
+  // Dat thoi gian co dinh de khong phu thuoc dong ho: thu tu mong doi 1, 2, 0.
+  const int times[] = {100, 300, 200};
+  for (int i = 0; i < 3; ++i) {
+    ASSERT_TRUE(exec_sql(*db_, "UPDATE e2e_msgs SET created_at = " +
+                                   std::to_string(times[i]) + " WHERE id = '" +
+                                   ids[i] + "';"));
+  }
+  auto inbox = client_->Get("/api/e2e/inbox", headers_for(bob_));
+  ASSERT_NE(inbox, nullptr);
+  const json msgs = json::parse(inbox->body)["messages"];
+  ASSERT_EQ(msgs.size(), 3u);
+  EXPECT_EQ(msgs[0]["id"], ids[1]);
+  EXPECT_EQ(msgs[1]["id"], ids[2]);
+  EXPECT_EQ(msgs[2]["id"], ids[0]);
+
+  const auto path = db_->blob_path_for(note_id);
+  ASSERT_TRUE(path.has_value());
+  const std::string url = "/api/e2e/inbox/" + ids[0] + "/blob";
+  std::filesystem::resize_file(*path, std::filesystem::file_size(*path) - 1);
+  auto truncated = client_->Get(url, headers_for(bob_));
+  ASSERT_NE(truncated, nullptr);
+  EXPECT_EQ(truncated->status, 404);
+  EXPECT_EQ(json::parse(truncated->body)["error"], "blob_not_found");
+
+  ASSERT_TRUE(std::filesystem::remove(*path));
+  auto missing = client_->Get(url, headers_for(bob_));
+  ASSERT_NE(missing, nullptr);
+  EXPECT_EQ(missing->status, 404);
+}
+
+// Noi that voi A2: dang ky, dang nhap, roi dung JWT cho toan bo luong D2.
+TEST(E2eWithA2, RegisterLoginShareAndDecryptUsingRealJwt) {
+  const auto dir = std::filesystem::temp_directory_path() /
+                   ("noteshare_d2_a2_" + crypto::new_object_id());
+  {
+    server_db::Database db;
+    std::string error;
+    ASSERT_TRUE(db.open((dir / "test.db").string(), (dir / "blobs").string(),
+                        error))
+        << error;
+    server_auth::AuthService auth(db, {"test-pepper", std::string(32, 'k'), 3600});
+    httplib::Server server;
+    const server_api::Authenticator require_auth =
+        [&auth](const httplib::Request& req) -> std::optional<std::string> {
+      const auto r = auth.authenticate_request(req, true);
+      if (!r.ok) return std::nullopt;
+      return r.user_id;
+    };
+    auth.register_routes(server);
+    server_api::register_note_routes(server, db, require_auth);
+    server_api::register_e2e_routes(server, db, require_auth);
+    const int port = server.bind_to_any_port("127.0.0.1");
+    ASSERT_GT(port, 0);
+    std::thread thread([&server] { server.listen_after_bind(); });
+    server.wait_until_ready();
+    struct StopServer {
+      httplib::Server& server;
+      std::thread& thread;
+      ~StopServer() {
+        server.stop();
+        thread.join();
+      }
+    } stop{server, thread};
+    httplib::Client client("127.0.0.1", port);
+
+    // Dang ky + dang nhap, tra ve header Bearer.
+    const auto sign_in = [&](const std::string& name,
+                             const crypto::RegistrationRequest& r) {
+      const std::string auth_key = crypto::base64url_encode(r.auth_key);
+      const json reg{
+          {"user_id", r.user_id},
+          {"username", name},
+          {"salt", crypto::base64url_encode(r.salt)},
+          {"auth_key", auth_key},
+          {"public_key", crypto::base64url_encode(r.public_key)},
+          {"wrapped_uk", crypto::base64url_encode(r.wrapped_uk)},
+          {"wrapped_private_key",
+           crypto::base64url_encode(r.wrapped_private_key)}};
+      auto created =
+          client.Post("/api/auth/register", reg.dump(), "application/json");
+      EXPECT_TRUE(created && created->status == 201);
+      const json login{{"username", name}, {"auth_key", auth_key}};
+      auto res = client.Post("/api/auth/login", login.dump(), "application/json");
+      EXPECT_TRUE(res && res->status == 200);
+      if (!res || res->status != 200) return httplib::Headers{};
+      return httplib::Headers{
+          {"Authorization",
+           "Bearer " + json::parse(res->body)["token"].get<std::string>()}};
+    };
+    const auto alice = crypto::create_account("alice password");
+    const auto bob = crypto::create_account("bob password");
+    const auto alice_auth = sign_in("alice", alice.request);
+    const auto bob_auth = sign_in("bob", bob.request);
+    ASSERT_FALSE(alice_auth.empty());
+    ASSERT_FALSE(bob_auth.empty());
+
+    const auto nk = crypto::generate_note_key();
+    const auto note_id = crypto::new_object_id();
+    const crypto::Bytes plain = crypto::random_bytes(1000);
+    const crypto::Bytes enc = crypto::encrypt_buffer(nk, plain);
+    const json meta{{"id", note_id},
+                    {"enc_name", "enc-name"},
+                    {"wrapped_nk", crypto::base64url_encode(crypto::wrap_note_key(
+                                       alice.account.uk, nk, note_id))}};
+    auto created =
+        client.Post("/api/notes", alice_auth, meta.dump(), "application/json");
+    ASSERT_TRUE(created && created->status == 201);
+    auto uploaded = client.Put("/api/notes/" + note_id + "/blob", alice_auth,
+                               std::string(enc.begin(), enc.end()),
+                               "application/octet-stream");
+    ASSERT_TRUE(uploaded && uploaded->status == 204);
+
+    auto key = client.Get("/api/users/bob/public-key", alice_auth);
+    ASSERT_TRUE(key && key->status == 200);
+    const auto bob_pk = crypto::base64url_decode(
+        json::parse(key->body)["public_key"].get<std::string>());
+    ASSERT_TRUE(crypto::verify_fingerprint(
+        bob_pk, crypto::fingerprint(bob.account.public_key)));
+    const auto wire = crypto::e2e_to_wire(crypto::e2e_seal_note_key(nk, bob_pk));
+    const json body{{"id", wire.msg_id},
+                    {"note_id", note_id},
+                    {"recipient", "bob"},
+                    {"eph_pk", wire.eph_pk},
+                    {"wrapped_nk", wire.wrapped_nk}};
+    auto sent =
+        client.Post("/api/e2e/send", alice_auth, body.dump(), "application/json");
+    ASSERT_TRUE(sent && sent->status == 201);
+
+    auto inbox = client.Get("/api/e2e/inbox", bob_auth);
+    ASSERT_TRUE(inbox && inbox->status == 200);
+    const json msgs = json::parse(inbox->body)["messages"];
+    ASSERT_EQ(msgs.size(), 1u);
+    EXPECT_EQ(msgs[0]["sender"], "alice");
+    auto blob = client.Get("/api/e2e/inbox/" + wire.msg_id + "/blob", bob_auth);
+    ASSERT_TRUE(blob && blob->status == 200);
+    const auto got_nk = crypto::e2e_open_note_key(
+        bob.account.private_key,
+        crypto::e2e_from_wire({msgs[0]["id"].get<std::string>(),
+                               msgs[0]["eph_pk"].get<std::string>(),
+                               msgs[0]["wrapped_nk"].get<std::string>()}));
+    EXPECT_EQ(crypto::decrypt_buffer(
+                  got_nk, crypto::Bytes(blob->body.begin(), blob->body.end())),
+              plain);
+
+    // Token bi sua -> 401
+    auto forged = client.Get(
+        "/api/e2e/inbox",
+        httplib::Headers{{"Authorization", "Bearer " + std::string("a.b.c")}});
+    ASSERT_TRUE(forged);
+    EXPECT_EQ(forged->status, 401);
+  }
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
 }
 
 }  // namespace
