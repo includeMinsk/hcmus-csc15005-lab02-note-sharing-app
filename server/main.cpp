@@ -62,9 +62,9 @@ int main() {
   const std::string blob_dir = env_or("BLOB_DIR", "data/blobs");
   const std::string pepper = env_or("SERVER_PEPPER", "");
   const std::string jwt_secret = env_or("JWT_SECRET", "");
-  if (pepper.empty() || jwt_secret.size() < 32) {
-    std::cerr
-        << "Can dat bien moi truong SERVER_PEPPER va JWT_SECRET (>= 32 byte).\n";
+  if (pepper.size() < 32 || jwt_secret.size() < 32) {
+    std::cerr << "Can dat bien moi truong SERVER_PEPPER va JWT_SECRET "
+                 "(moi bien >= 32 byte).\n";
     return 1;
   }
 
