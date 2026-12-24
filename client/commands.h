@@ -7,8 +7,10 @@
 
 #include <CLI/CLI.hpp>
 
-namespace client {
+namespace client
+{
 
-void register_auth_commands(CLI::App& app);
+    void register_auth_commands(CLI::App &app);
+    void register_note_commands(CLI::App &app);
 
-}  // namespace client
+} // namespace client
