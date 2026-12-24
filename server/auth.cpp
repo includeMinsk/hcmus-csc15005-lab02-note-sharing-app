@@ -1,13 +1,14 @@
 #include "auth.h"
 
-#define JWT_DISABLE_PICOJSON
 #include <jwt-cpp/jwt.h>
 #include <jwt-cpp/traits/nlohmann-json/traits.h>
 
 #include <chrono>
 #include <exception>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "crypto/crypto.h"
@@ -52,10 +53,35 @@ bool get_string_field(const json& obj, const char* key, std::string& out) {
   return true;
 }
 
-std::uint32_t get_u32_or(const json& obj, const char* key, std::uint32_t fallback) {
+// Truong vang mat: giu gia tri mac dinh trong out. Truong co mat nhung khong
+// phai so nguyen khong am, hoac vuot uint32: tra false.
+bool read_optional_u32(const json& obj, const char* key, std::uint32_t& out) {
   auto it = obj.find(key);
-  if (it == obj.end() || !it->is_number_unsigned()) return fallback;
-  return it->get<std::uint32_t>();
+  if (it == obj.end()) return true;
+  if (!it->is_number_unsigned()) return false;
+  const auto value = it->get<std::uint64_t>();
+  if (value > std::numeric_limits<std::uint32_t>::max()) return false;
+  out = static_cast<std::uint32_t>(value);
+  return true;
+}
+
+// Cho duy nhat goi crypto::validate_kdf_params. Ho tro ham tra bool hoac ham
+// void nem crypto::Error. Kieu tra ve khac thi bao loi bien dich.
+template <typename Params>
+bool kdf_params_ok(const Params& params) {
+  using Result = decltype(validate_kdf_params(params));
+  try {
+    if constexpr (std::is_same_v<Result, bool>) {
+      return validate_kdf_params(params);
+    } else {
+      static_assert(std::is_void_v<Result>,
+                    "validate_kdf_params co kieu tra ve khac: sua kdf_params_ok");
+      validate_kdf_params(params);
+      return true;
+    }
+  } catch (const crypto::Error&) {
+    return false;
+  }
 }
 
 std::string col_text(sqlite3_stmt* stmt, int col) {
@@ -248,12 +274,14 @@ void AuthService::handle_register(const httplib::Request& req,
     return;
   }
 
-  const std::uint32_t client_m =
-      get_u32_or(body, "kdf_m_kib", crypto::kArgon2Client.memory_kib);
-  const std::uint32_t client_t =
-      get_u32_or(body, "kdf_t", crypto::kArgon2Client.iterations);
-  const std::uint32_t client_p =
-      get_u32_or(body, "kdf_p", crypto::kArgon2Client.parallelism);
+  crypto::Argon2Params client_params = crypto::kArgon2Client;
+  if (!read_optional_u32(body, "kdf_m_kib", client_params.memory_kib) ||
+      !read_optional_u32(body, "kdf_t", client_params.iterations) ||
+      !read_optional_u32(body, "kdf_p", client_params.parallelism) ||
+      !kdf_params_ok(client_params)) {
+    send_error(res, 400, "invalid_kdf_params", "Tham so KDF khong hop le.");
+    return;
+  }
 
   if (!server_util::is_valid_canonical_id(user_id)) {
     send_error(res, 400, "invalid_user_id",
@@ -267,7 +295,7 @@ void AuthService::handle_register(const httplib::Request& req,
 
   auto client_salt = server_util::decode_canonical_base64url(salt_b64);
   auto auth_key = server_util::decode_canonical_base64url(auth_key_b64);
-  if (!client_salt.has_value() || client_salt->size() < crypto::kSaltSize ||
+  if (!client_salt.has_value() || client_salt->size() != crypto::kSaltSize ||
       !auth_key.has_value() || auth_key->size() != crypto::kKeySize ||
       !server_util::is_valid_public_key(public_key_b64) ||
       !server_util::is_valid_wrapped_key(wrapped_uk_b64) ||
@@ -309,9 +337,9 @@ void AuthService::handle_register(const httplib::Request& req,
     sqlite3_bind_text(stmt, 1, user_id.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 2, username.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 3, salt_b64.c_str(), -1, SQLITE_TRANSIENT);
-    sqlite3_bind_int(stmt, 4, static_cast<int>(client_m));
-    sqlite3_bind_int(stmt, 5, static_cast<int>(client_t));
-    sqlite3_bind_int(stmt, 6, static_cast<int>(client_p));
+    sqlite3_bind_int(stmt, 4, static_cast<int>(client_params.memory_kib));
+    sqlite3_bind_int(stmt, 5, static_cast<int>(client_params.iterations));
+    sqlite3_bind_int(stmt, 6, static_cast<int>(client_params.parallelism));
     sqlite3_bind_text(stmt, 7, auth_hash_b64.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_text(stmt, 8, server_salt_b64.c_str(), -1, SQLITE_TRANSIENT);
     sqlite3_bind_int(stmt, 9, static_cast<int>(crypto::kArgon2Server.memory_kib));
@@ -415,14 +443,17 @@ void AuthService::handle_login(const httplib::Request& req,
     return;
   }
 
-  if (!found) {
-    send_error(res, 401, "invalid_credentials",
-               "Sai ten dang nhap hoac mat khau.");
-    return;
+  // User khong ton tai van chay Argon2id (salt gia, kArgon2Server) de thoi gian
+  // phan hoi khong lam lo username.
+  std::optional<crypto::Bytes> stored_hash;
+  std::optional<crypto::Bytes> server_salt;
+  if (found) {
+    stored_hash = server_util::decode_canonical_base64url(auth_hash_b64);
+    server_salt = server_util::decode_canonical_base64url(server_salt_b64);
+  } else {
+    stored_hash = crypto::Bytes(crypto::kKeySize, 0);
+    server_salt = crypto::Bytes(crypto::kSaltSize, 0);
   }
-
-  auto stored_hash = server_util::decode_canonical_base64url(auth_hash_b64);
-  auto server_salt = server_util::decode_canonical_base64url(server_salt_b64);
   if (!stored_hash.has_value() || !server_salt.has_value()) {
     send_error(res, 500, "internal_error", "Du lieu xac thuc trong DB bi loi.");
     return;
@@ -431,8 +462,9 @@ void AuthService::handle_login(const httplib::Request& req,
   const crypto::SecureBytes candidate = crypto::argon2id(
       auth_key_sec, *server_salt, s_params, stored_hash->size(),
       crypto::ByteView(config_.pepper));
+  const bool match = crypto::constant_time_equal(candidate, *stored_hash);
 
-  if (!crypto::constant_time_equal(candidate, *stored_hash)) {
+  if (!found || !match) {
     send_error(res, 401, "invalid_credentials",
                "Sai ten dang nhap hoac mat khau.");
     return;

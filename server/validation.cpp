@@ -42,7 +42,13 @@ bool is_valid_wrapped_key(std::string_view text) {
 
 bool is_valid_public_key(std::string_view text) {
   auto decoded = decode_canonical_base64url(text);
-  return decoded.has_value() && decoded->size() == crypto::kX25519KeySize;
+  if (!decoded.has_value() || decoded->size() != crypto::kX25519KeySize) {
+    return false;
+  }
+  // Tu choi khoa toan byte 0.
+  unsigned char acc = 0;
+  for (const auto byte : *decoded) acc |= byte;
+  return acc != 0;
 }
 
 }  // namespace server_util
