@@ -38,3 +38,20 @@ api.request_ok("PUT", "/api/notes/" + id + "/blob", blob_bytes, "application/oct
 - Chưa có thu hồi token phía server (`logout` chỉ xóa phiên cục bộ).
 - Mật khẩu chưa được chuẩn hóa Unicode (xem `crypto/account.h`).
 - Nhập mật khẩu qua `ReadConsoleW` trên Windows chưa được kiểm thử trên máy thật.
+
+## ID bắt đầu bằng dấu `-`
+
+ID của ghi chú, tài khoản và thư là 22 ký tự base64url nên có thể chứa `-`.
+Các ID được tạo **sau** bản vá `fix-object-id-leading-dash` không bao giờ bắt đầu bằng `-`.
+Các ID tạo **trước** đó vẫn có thể bắt đầu bằng `-` (khoảng 1/64) và không thể đổi,
+vì ID là một phần dữ liệu xác thực của khóa đã bọc.
+
+Với ID như vậy, thêm `--` ngay trước ID để CLI không hiểu nhầm là tùy chọn.
+Các tùy chọn khác đặt **trước** `--`:
+
+    client download -- -FbD2KvGqUQugsq56wAAAA
+    client delete   -- -FbD2KvGqUQugsq56wAAAA
+    client download --force -o ghi-chu.txt -- -FbD2KvGqUQugsq56wAAAA
+
+Dấu hiệu gặp lỗi này: CLI báo `id is required` hoặc `The following arguments were not expected`
+dù bạn đã gõ ID.
