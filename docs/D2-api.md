@@ -1,6 +1,6 @@
 # D2: Đặc tả API khóa công khai và chia sẻ đầu-cuối (E2EE)
 
-Tài liệu này quy định các route HTTP phía server thuộc công việc **D2** theo `docs/G0-thiet-ke.md` (mục 5, 6) và `docs/G0-chot-quyet-dinh-v2.md` (mục 1, 2, 4). Phần lệnh CLI gửi/nhận và đối chiếu fingerprint ở phía client sẽ ghép vào khung `A3`.
+Tài liệu này quy định các route HTTP phía server thuộc công việc **D2** theo `docs/G0-thiet-ke.md` (mục 5, 6) và `docs/G0-chot-quyet-dinh-v2.md` (mục 1, 2, 4). Phần lệnh CLI gửi/nhận và đối chiếu fingerprint ở phía client: xem `docs/D2-cli.md`.
 
 Tất cả các route dưới đây đều yêu cầu xác thực JWT hợp lệ. Module nhận hàm `server_api::Authenticator` từ bên ngoài (tương tự `C1`) để vừa kiểm thử độc lập, vừa nối trực tiếp với middleware JWT của `A2`.
 

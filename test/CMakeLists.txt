@@ -14,6 +14,7 @@ add_executable(lab02_tests
   client/test_A3_flow.cpp
   client/test_C1_CLI.cpp
   client/test_B3_flow.cpp
+  client/test_D2_CLI.cpp
 )
 target_link_libraries(lab02_tests PRIVATE
   crypto
