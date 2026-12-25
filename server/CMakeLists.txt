@@ -2,6 +2,7 @@ add_library(server_core STATIC
   db.cpp
   validation.cpp
   auth.cpp
+  e2e_api.cpp
   notes_api.cpp
 )
 

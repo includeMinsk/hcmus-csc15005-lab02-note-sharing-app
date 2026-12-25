@@ -11,6 +11,7 @@
 #include "auth.h"
 #include "crypto/toolchain.h"
 #include "db.h"
+#include "e2e_api.h"
 #include "notes_api.h"
 
 namespace {
@@ -91,7 +92,7 @@ int main() {
   server_auth::AuthService auth(db, {pepper, jwt_secret, 3600});
   auth.register_routes(svr);
 
-  // C1: Noi middleware JWT bat buoc cua A2 vao API ghi chu
+  // C1, D2: Noi middleware JWT bat buoc cua A2 vao API ghi chu va E2E
   server_api::Authenticator require_auth =
       [&auth](const httplib::Request& req) -> std::optional<std::string> {
     auto r = auth.authenticate_request(req, /*required=*/true);
@@ -99,6 +100,7 @@ int main() {
     return r.user_id;
   };
   server_api::register_note_routes(svr, db, require_auth);
+  server_api::register_e2e_routes(svr, db, require_auth);
 
   svr.set_error_handler([](const httplib::Request&, httplib::Response& res) {
     if (!res.body.empty()) return;

@@ -219,17 +219,13 @@ namespace client
         return id;
     }
 
-    fs::path download_file(const ApiClient &api, crypto::ByteView uk, const std::string &id,
-                           fs::path out, bool overwrite)
+    fs::path save_note(crypto::ByteView nk, const std::string &id, const std::string &enc_name,
+                       const std::function<std::string()> &fetch_blob, fs::path out,
+                       bool overwrite)
     {
-        const NoteInfo note = get_note(api, id);
-        if (note.id != id)
-            throw ClientError("Server tra ve sai ghi chu.");
-        const crypto::SecureBytes nk = note_key_of(uk, note);
-
         if (out.empty())
         {
-            const std::string name = decrypt_name(nk, id, note.enc_name);
+            const std::string name = decrypt_name(nk, id, enc_name);
             if (!is_safe_file_name(name))
                 throw ClientError("Ten tep goc khong an toan, hay dung -o.");
             out = fs::u8path(name);
@@ -239,7 +235,7 @@ namespace client
             throw ClientError("Tep dich da ton tai. Dung --force de ghi de hoac -o de doi ten.");
         }
 
-        std::istringstream cipher(download_blob(api, id), std::ios::in | std::ios::binary);
+        std::istringstream cipher(fetch_blob(), std::ios::in | std::ios::binary);
 
         fs::path temp = out;
         temp += "." + crypto::base64url_encode(crypto::random_bytes(6)) + ".part";
@@ -261,6 +257,17 @@ namespace client
             throw;
         }
         return out;
+    }
+
+    fs::path download_file(const ApiClient &api, crypto::ByteView uk, const std::string &id,
+                           fs::path out, bool overwrite)
+    {
+        const NoteInfo note = get_note(api, id);
+        if (note.id != id)
+            throw ClientError("Server tra ve sai ghi chu.");
+        const crypto::SecureBytes nk = note_key_of(uk, note);
+        return save_note(nk, id, note.enc_name, [&]
+                         { return download_blob(api, id); }, std::move(out), overwrite);
     }
 
 } // namespace client

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -47,11 +48,19 @@ namespace client
     // Ten sau giai ma co the do nguoi khac dat (C2, D2): chi nhan ten tep don, khong duong dan.
     bool is_safe_file_name(const std::string &name);
 
+    // Phan chung cua download_file va receive_note (D2): giai ma ghi chu bang NK roi luu tep.
+    // fetch_blob chi duoc goi sau khi da chac chan tep dich hop le.
+    // out rong -> dung ten goc trong thu muc hien tai. Khong ghi de neu overwrite = false.
+    // Giai ma vao tep tam, chi doi ten khi toan bo du lieu da duoc xac thuc.
+    std::filesystem::path save_note(crypto::ByteView note_key, const std::string &note_id,
+                                    const std::string &enc_name,
+                                    const std::function<std::string()> &fetch_blob,
+                                    std::filesystem::path out, bool overwrite);
+
     // Tra ve note_id moi.
     std::string upload_file(const ApiClient &api, crypto::ByteView uk,
                             const std::filesystem::path &file);
-    // out rong -> dung ten goc trong thu muc hien tai. Khong ghi de neu overwrite = false.
-    // Giai ma vao tep tam, chi doi ten khi toan bo du lieu da duoc xac thuc.
+    // Quy tac out/overwrite nhu save_note.
     std::filesystem::path download_file(const ApiClient &api, crypto::ByteView uk,
                                         const std::string &id, std::filesystem::path out,
                                         bool overwrite);

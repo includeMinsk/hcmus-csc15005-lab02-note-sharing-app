@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
 
   client::register_auth_commands(app);
   client::register_note_commands(app);  // TV3: C1 CLI (B3, C2, C3a them sau)
-  // TV4: client::register_e2e_commands(app);    (D2)
+  client::register_e2e_commands(app);   // TV4: D2
 
   argv = app.ensure_utf8(argv);  // Windows: giu dung ten tep co dau
 
