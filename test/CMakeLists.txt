@@ -7,12 +7,18 @@ add_executable(lab02_tests
   crypto/test_account.cpp
   server/test_A1.cpp
   server/test_A2.cpp
-  server/test_C1.cpp
+  server/test_auth_http.cpp
+  server/test_C1_API.cpp
   server/test_D2.cpp
+  client/test_A3_session.cpp
+  client/test_A3_flow.cpp
+  client/test_C1_CLI.cpp
+  client/test_B3_flow.cpp
 )
 target_link_libraries(lab02_tests PRIVATE
   crypto
   server_core
+  client_core
   httplib::httplib
   GTest::gtest
   GTest::gtest_main)

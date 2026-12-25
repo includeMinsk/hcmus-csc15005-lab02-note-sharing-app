@@ -18,6 +18,9 @@ target_link_libraries(server_core
     jwt-cpp::jwt-cpp
 )
 
+# auth.cpp dung traits nlohmann-json nen khong can picojson.
+target_compile_definitions(server_core PRIVATE JWT_DISABLE_PICOJSON)
+
 if(WIN32)
   target_compile_definitions(server_core PUBLIC _WIN32_WINNT=0x0A00)
 endif()
