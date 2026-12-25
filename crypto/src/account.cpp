@@ -20,7 +20,18 @@ void require_object_id(std::string_view id, const char* what) {
 }  // namespace
 
 // ---- ID ----
-std::string new_object_id() { return base64url_encode(random_bytes(16)); }
+std::string new_object_id() {
+  // Bang chu base64url co '-': khoang 1/64 ID se bat dau bang '-' va bi CLI hieu nham la tuy chon
+  // (vd `client download <id>`). Sinh lai cho den khi ky tu dau khac '-'. Loai bo dung mot
+  // gia tri cua ky tu dau nen cac ID con lai van phan phoi deu; mat khoang 0,02 bit entropy.
+  // is_valid_object_id van chap nhan ID bat dau bang '-' (ID da tao truoc day van dung duoc).
+  constexpr int kMaxAttempts = 100;  // chi de tranh vong lap vo han neu bo sinh ngau nhien hong
+  for (int i = 0; i < kMaxAttempts; ++i) {
+    std::string id = base64url_encode(random_bytes(16));
+    if (id.front() != '-') return id;
+  }
+  detail::fail(ErrorCode::RandomFailed, "could not generate an object id");
+}
 
 bool is_valid_object_id(std::string_view id) {
   if (id.size() != kObjectIdLength) return false;

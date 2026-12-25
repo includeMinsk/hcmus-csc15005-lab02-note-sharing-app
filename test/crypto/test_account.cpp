@@ -24,6 +24,23 @@ TEST(ObjectId, GeneratedIdsAreValidAndUnique) {
   }
 }
 
+TEST(ObjectId, NeverStartsWithDashSoItIsSafeAsACommandLineArgument) {
+  // Neu khong loai bo, xac suat khong co ID nao bat dau bang '-' trong 20000 lan la (63/64)^20000 ~ 1e-136.
+  for (int i = 0; i < 20000; ++i) {
+    const std::string id = new_object_id();
+    ASSERT_NE(id.front(), '-') << id;
+    ASSERT_TRUE(is_valid_object_id(id)) << id;
+  }
+}
+
+TEST(ObjectId, StillAcceptsExistingIdsThatStartWithDash) {
+  Bytes raw(16, 0x00);
+  raw[0] = 0xF8;  // 6 bit dau = 111110 = 62 = '-'
+  const std::string id = base64url_encode(raw);
+  ASSERT_EQ(id.front(), '-');
+  EXPECT_TRUE(is_valid_object_id(id));  // ID cu trong CSDL van hop le
+}
+
 TEST(ObjectId, RejectsMalformed) {
   const std::string ok = new_object_id();
   EXPECT_FALSE(is_valid_object_id(""));
