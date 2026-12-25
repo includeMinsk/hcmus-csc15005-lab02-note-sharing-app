@@ -23,6 +23,8 @@ namespace crypto {
 
     // ---- ID doi tuong do client sinh (user_id, note_id, msg_id) ----
     // 16 byte CSPRNG, base64url khong dem, dung 22 ky tu.
+// Ky tu dau KHONG bao gio la '-' (de dung lam doi so dong lenh). is_valid_object_id van chap nhan
+// ID bat dau bang '-' de khong lam hong du lieu da tao.
     inline constexpr std::size_t kObjectIdLength = 22;
     std::string new_object_id();
     // Server dung ham nay de kiem tra ID client gui len (dung do dai, base64url chuan).
