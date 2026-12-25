@@ -18,8 +18,10 @@ int main(int argc, char** argv) {
   });
 
   client::register_auth_commands(app);
-  // TV3: client::register_note_commands(app);   (C1 CLI, B3, C2, C3a)
+  client::register_note_commands(app);  // TV3: C1 CLI (B3, C2, C3a them sau)
   // TV4: client::register_e2e_commands(app);    (D2)
+
+  argv = app.ensure_utf8(argv);  // Windows: giu dung ten tep co dau
 
   try {
     app.parse(argc, argv);

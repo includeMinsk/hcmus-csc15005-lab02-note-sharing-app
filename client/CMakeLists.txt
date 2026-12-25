@@ -5,6 +5,7 @@ add_library(client_core STATIC
   jwt_util.cpp
   prompt.cpp
   auth_flow.cpp
+  notes_client.cpp
 )
 target_include_directories(client_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(client_core PUBLIC
@@ -12,7 +13,7 @@ target_link_libraries(client_core PUBLIC
   httplib::httplib
   nlohmann_json::nlohmann_json)
 
-add_executable(client main.cpp auth_commands.cpp)
+add_executable(client main.cpp auth_commands.cpp note_commands.cpp)
 target_link_libraries(client PRIVATE client_core CLI11::CLI11)
 
 if(WIN32)
