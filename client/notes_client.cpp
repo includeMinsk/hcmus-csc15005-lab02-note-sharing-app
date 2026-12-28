@@ -1,6 +1,9 @@
 #include "notes_client.h"
 
+#include <algorithm>
+#include <cctype>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <system_error>
 
@@ -44,6 +47,65 @@ namespace client
             {
                 throw ClientError("Phan hoi ghi chu tu server khong dung dinh dang.");
             }
+        }
+
+        struct ShareLink
+        {
+            std::string server_url;
+            std::string share_id;
+            crypto::SecureBytes note_key;
+        };
+
+        // Ten goc da co thi them " (1)", " (2)"... de khong mat luot xem cua link.
+        fs::path unused_path(const fs::path &wanted)
+        {
+            fs::path candidate = wanted;
+            for (int i = 1; fs::exists(candidate); ++i)
+            {
+                candidate = fs::u8path(wanted.stem().u8string() + " (" + std::to_string(i) + ")" +
+                                       wanted.extension().u8string());
+            }
+            return candidate;
+        }
+
+        void probe_directory_writable(const fs::path &parent)
+        {
+            std::error_code ec;
+            const fs::file_status parent_status = fs::status(parent, ec);
+            if (ec)
+                throw ClientError("Khong kiem tra duoc thu muc dich: " + ec.message());
+            if (!fs::is_directory(parent_status))
+                throw ClientError("Thu muc dich khong ton tai.");
+
+            // Tao/xoa tep thu ngay trong thu muc dich de kiem tra quyen ghi thuc te.
+            fs::path probe = parent / fs::u8path("." +
+                                                 crypto::base64url_encode(crypto::random_bytes(6)) + ".writetest");
+            {
+                std::ofstream os(probe, std::ios::binary | std::ios::trunc);
+                if (!os)
+                    throw ClientError("Khong co quyen ghi vao thu muc dich.");
+            }
+            fs::remove(probe, ec);
+            if (ec)
+                throw ClientError("Khong the xoa tep kiem tra quyen ghi: " + ec.message());
+        }
+
+        void probe_output_writable(const fs::path &out)
+        {
+            if (out.empty())
+                throw ClientError("Duong dan dich rong.");
+
+            std::error_code ec;
+            const fs::file_status status = fs::status(out, ec);
+            if (ec && ec != std::errc::no_such_file_or_directory)
+                throw ClientError("Khong kiem tra duoc duong dan dich: " + ec.message());
+            if (fs::is_directory(status))
+                throw ClientError("Duong dan dich la thu muc: hay chi dinh ten tep bang -o.");
+
+            fs::path parent = out.parent_path();
+            if (parent.empty())
+                parent = fs::u8path(".");
+            probe_directory_writable(parent);
         }
 
     } // namespace
@@ -146,6 +208,20 @@ namespace client
     void commit_download(const fs::path &temp, const fs::path &out, bool overwrite)
     {
         std::error_code ec;
+
+        // Khong bao gio thay the mot thu muc bang tep, du khi --force.
+        // Kiem tra nay can nam o ham chung vi download va open_share cung dung no.
+        // status(): tep chua ton tai la binh thuong (file_type::not_found), khong phai loi.
+        const fs::file_status status = fs::status(out, ec);
+        if (ec && ec != std::errc::no_such_file_or_directory)
+        {
+            throw ClientError("Khong kiem tra duoc duong dan dich: " + ec.message());
+        }
+        if (fs::is_directory(status))
+        {
+            throw ClientError("Duong dan dich la thu muc: hay chi dinh ten tep bang -o.");
+        }
+
         if (!overwrite)
         {
             // Same-directory hard link is an atomic no-replace operation.
@@ -235,12 +311,13 @@ namespace client
             throw ClientError("Tep dich da ton tai. Dung --force de ghi de hoac -o de doi ten.");
         }
 
-        std::istringstream cipher(fetch_blob(), std::ios::in | std::ios::binary);
+        probe_output_writable(out);
 
         fs::path temp = out;
         temp += "." + crypto::base64url_encode(crypto::random_bytes(6)) + ".part";
         try
         {
+            std::istringstream cipher(fetch_blob(), std::ios::in | std::ios::binary);
             std::ofstream os(temp, std::ios::binary | std::ios::trunc);
             if (!os)
                 throw ClientError("Khong tao duoc tep dich.");
@@ -268,6 +345,111 @@ namespace client
         const crypto::SecureBytes nk = note_key_of(uk, note);
         return save_note(nk, id, note.enc_name, [&]
                          { return download_blob(api, id); }, std::move(out), overwrite);
+    }
+
+    ShareLink parse_share_url(const std::string &url)
+    {
+        const char *bad = "Link chia se khong dung dinh dang.";
+        const auto hash = url.find('#');
+        if (hash == std::string::npos || hash != url.rfind('#') ||
+            hash + 1 >= url.size() || url.rfind("http://", 0) != 0)
+            throw ClientError(bad);
+
+        const auto marker = url.find("/s/", 7);
+        if (marker == std::string::npos || marker + 3 >= hash)
+            throw ClientError(bad);
+
+        ShareLink link;
+        link.server_url = url.substr(0, marker);
+        link.share_id = url.substr(marker + 3, hash - marker - 3);
+
+        if (link.server_url.find_first_of("/?@", 7) != std::string::npos ||
+            link.server_url.find('#') != std::string::npos ||
+            !crypto::is_valid_object_id(link.share_id) ||
+            link.share_id.find('/') != std::string::npos)
+            throw ClientError(bad);
+
+        try
+        {
+            const crypto::Bytes key = crypto::base64url_decode(url.substr(hash + 1));
+            if (key.size() != crypto::kKeySize)
+                throw ClientError(bad);
+            link.note_key = crypto::SecureBytes(crypto::ByteView(key));
+        }
+        catch (const crypto::Error &)
+        {
+            throw ClientError(bad);
+        }
+        return link;
+    }
+
+    std::string create_share(const ApiClient &api, crypto::ByteView uk, const std::string &note_id,
+                             std::uint64_t expires_in, std::uint64_t max_views)
+    {
+        const NoteInfo note = get_note(api, note_id);
+        if (note.id != note_id)
+            throw ClientError("Server tra ve sai ghi chu.");
+        const crypto::SecureBytes nk = note_key_of(uk, note);
+
+        const json res = api.post_json(note_path(note_id) + "/shares",
+                                       {{"expires_in", expires_in}, {"max_views", max_views}});
+        const auto it = res.find("share_id");
+        if (it == res.end() || !it->is_string() ||
+            !crypto::is_valid_object_id(it->get<std::string>()))
+            throw ClientError("Phan hoi tu server thieu truong: share_id");
+
+        return api.base_url() + "/s/" + it->get<std::string>() + "#" +
+               crypto::base64url_encode(nk);
+    }
+
+    fs::path open_share(const std::string &url, fs::path out, bool overwrite)
+    {
+        const ShareLink link = parse_share_url(url);
+        // Kiem tra tep dich TRUOC khi goi server, vi moi lan GET ton mot luot xem.
+        if (!out.empty() && !overwrite && fs::exists(out))
+            throw ClientError("Tep dich da ton tai. Dung --force de ghi de hoac -o de doi ten.");
+        if (!out.empty() && out.has_parent_path() && !fs::is_directory(out.parent_path()))
+            throw ClientError("Thu muc dich khong ton tai.");
+
+        // Kiem tra quyen ghi TRUOC khi GET /s/{id}, vi server tinh mot luot khi tra blob.
+        if (!out.empty())
+            probe_output_writable(out);
+        else
+            probe_directory_writable(fs::u8path("."));
+
+        const ApiClient api(link.server_url); // khong set_token
+        const ApiResponse res = api.request_ok("GET", "/s/" + link.share_id);
+        auto header_value = [&res](const char *name) -> std::optional<std::string>
+        {
+            for (const auto &header : res.headers)
+            {
+                std::string left = header.first;
+                std::string right = name;
+                std::transform(left.begin(), left.end(), left.begin(), [](unsigned char c)
+                               { return static_cast<char>(std::tolower(c)); });
+                std::transform(right.begin(), right.end(), right.begin(), [](unsigned char c)
+                               { return static_cast<char>(std::tolower(c)); });
+                if (left == right)
+                    return header.second;
+            }
+            return std::nullopt;
+        };
+        const auto id = header_value("X-Note-Id");
+        const auto name = header_value("X-Enc-Name");
+        if (!id || !name || !crypto::is_valid_object_id(*id))
+            throw ClientError("Phan hoi chia se tu server khong dung dinh dang.");
+
+        if (out.empty())
+        {
+            const std::string plain = decrypt_name(link.note_key, *id, *name);
+            if (!is_safe_file_name(plain))
+                throw ClientError("Ten tep goc khong an toan, hay dung -o.");
+            out = fs::u8path(plain);
+            if (!overwrite)
+                out = unused_path(out);
+        }
+        return save_note(link.note_key, *id, *name, [&]
+                         { return res.body; }, std::move(out), overwrite);
     }
 
 } // namespace client

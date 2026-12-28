@@ -1,4 +1,4 @@
-// note_commands.cpp - Lenh list, delete (C1), upload, download (B3).
+// note_commands.cpp - Lenh list, delete (C1), upload, download (B3), share, open (C2).
 #include <ctime>
 #include <iostream>
 #include <memory>
@@ -100,6 +100,39 @@ namespace client
     const auto account = unlock(s);
     const auto path = download_file(make_api_client(s), account.uk, opts->id,
                                     std::filesystem::u8path(opts->out), opts->force);
+    std::cout << "Da luu: " << path.u8string() << "\n"; });
+
+        struct ShareOpts
+        {
+            std::string id;
+            std::uint64_t expires = 3600, max_views = 0;
+        };
+        auto share_opts = std::make_shared<ShareOpts>();
+        auto *share = app.add_subcommand("share", "Tao link chia se tam thoi");
+        share->add_option("id", share_opts->id, "ID ghi chu")->required();
+        share->add_option("--expires", share_opts->expires, "So giay link con hieu luc")
+            ->capture_default_str()
+            ->check(CLI::Range(1, 30 * 24 * 60 * 60));
+        share->add_option("--max-views", share_opts->max_views, "So luot mo (0 = khong gioi han)")
+            ->capture_default_str()
+            ->check(CLI::Range(0, 1000000));
+        share->callback([share_opts]
+                        {
+    const Session s = current_session();
+    const auto account = unlock(s);
+    std::cout << create_share(make_api_client(s), account.uk, share_opts->id,
+                              share_opts->expires, share_opts->max_views)
+              << "\n"; });
+
+        auto open_opts = std::make_shared<DownloadOpts>(); // id = URL
+        auto *open = app.add_subcommand("open", "Mo link chia se (khong can dang nhap)");
+        open->add_option("url", open_opts->id, "Link chia se, dat trong ngoac kep")->required();
+        open->add_option("-o,--output", open_opts->out, "Tep dich (mac dinh: ten goc)");
+        open->add_flag("--force", open_opts->force, "Ghi de tep da co");
+        open->callback([open_opts]
+                       {
+    const auto path = open_share(open_opts->id, std::filesystem::u8path(open_opts->out),
+                                 open_opts->force);
     std::cout << "Da luu: " << path.u8string() << "\n"; });
 
         auto id = std::make_shared<std::string>();

@@ -14,6 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include "crypto/account.h"
 #include "validation.h"
 
 namespace server_api
@@ -154,6 +155,116 @@ namespace server_api
         {
             const auto content_type = req.get_header_value("Content-Type");
             return content_type.rfind("application/json", 0) == 0;
+        }
+
+        // C2: thoi han toi da cua mot link chia se.
+        constexpr std::int64_t kMaxShareSeconds = 30LL * 24 * 60 * 60;
+
+        struct SharedNote
+        {
+            std::string note_id;
+            std::string enc_name;
+            std::int64_t size_bytes = 0;
+        };
+
+        enum class ConsumeShareStatus
+        {
+            kOk,
+            kNotFound,
+            kGone,
+            kDbError
+        };
+
+        struct ConsumeShareResult
+        {
+            ConsumeShareStatus status = ConsumeShareStatus::kDbError;
+            SharedNote note;
+        };
+
+        // Doc metadata va tang luot xem trong cung db.with_db lock.
+        ConsumeShareResult prepare_share(sqlite3 *db, std::string_view share_id,
+                                         std::int64_t now)
+        {
+            Statement select(
+                db,
+                "SELECT s.note_id, s.expires_at, s.max_views, s.used_views, "
+                "s.require_auth, s.revoked, n.enc_name, n.size_bytes "
+                "FROM shares s JOIN notes n ON n.id = s.note_id WHERE s.id = ?1;");
+            if (!select || !bind_text(select.get(), 1, share_id))
+                return {ConsumeShareStatus::kDbError, {}};
+
+            const int rc = sqlite3_step(select.get());
+            if (rc == SQLITE_DONE)
+                return {ConsumeShareStatus::kNotFound, {}};
+            if (rc != SQLITE_ROW)
+                return {ConsumeShareStatus::kDbError, {}};
+
+            const std::int64_t expires_at = sqlite3_column_int64(select.get(), 1);
+            const std::int64_t max_views = sqlite3_column_int64(select.get(), 2);
+            const std::int64_t used_views = sqlite3_column_int64(select.get(), 3);
+            const int require_auth = sqlite3_column_int(select.get(), 4);
+            const int revoked = sqlite3_column_int(select.get(), 5);
+
+            if (revoked != 0)
+                return {ConsumeShareStatus::kNotFound, {}};
+            if (expires_at <= now || (max_views > 0 && used_views >= max_views))
+                return {ConsumeShareStatus::kGone, {}};
+            if (require_auth != 0)
+                return {ConsumeShareStatus::kNotFound, {}};
+
+            const auto *note_value = sqlite3_column_text(select.get(), 0);
+            const auto *name_value = sqlite3_column_text(select.get(), 6);
+            SharedNote note{
+                note_value ? std::string(reinterpret_cast<const char *>(note_value)) : std::string{},
+                name_value ? std::string(reinterpret_cast<const char *>(name_value)) : std::string{},
+                sqlite3_column_int64(select.get(), 7)};
+            return {ConsumeShareStatus::kOk, std::move(note)};
+        }
+
+        // Chỉ sau khi blob đã đọc thành công mới tăng lượt xem bằng UPDATE có điều kiện.
+        ConsumeShareResult consume_share(sqlite3 *db, std::string_view share_id,
+                                         std::int64_t now)
+        {
+            Statement update(
+                db,
+                "UPDATE shares SET used_views = used_views + 1 "
+                "WHERE id = ?1 AND revoked = 0 AND require_auth = 0 "
+                "AND expires_at > ?2 AND (max_views = 0 OR used_views < max_views);");
+            if (!update || !bind_text(update.get(), 1, share_id) ||
+                sqlite3_bind_int64(update.get(), 2, now) != SQLITE_OK)
+                return {ConsumeShareStatus::kDbError, {}};
+
+            const int rc = sqlite3_step(update.get());
+            if (rc != SQLITE_DONE)
+                return {ConsumeShareStatus::kDbError, {}};
+            if (sqlite3_changes(db) == 1)
+                return {ConsumeShareStatus::kOk, {}};
+
+            // UPDATE không đổi dòng: phân loại lại share để trả 404/410/500 đúng.
+            Statement select(
+                db,
+                "SELECT expires_at, max_views, used_views, require_auth, revoked "
+                "FROM shares WHERE id = ?1;");
+            if (!select || !bind_text(select.get(), 1, share_id))
+                return {ConsumeShareStatus::kDbError, {}};
+
+            const int select_rc = sqlite3_step(select.get());
+            if (select_rc == SQLITE_DONE)
+                return {ConsumeShareStatus::kNotFound, {}};
+            if (select_rc != SQLITE_ROW)
+                return {ConsumeShareStatus::kDbError, {}};
+
+            const std::int64_t expires_at = sqlite3_column_int64(select.get(), 0);
+            const std::int64_t max_views = sqlite3_column_int64(select.get(), 1);
+            const std::int64_t used_views = sqlite3_column_int64(select.get(), 2);
+            const int require_auth = sqlite3_column_int(select.get(), 3);
+            const int revoked = sqlite3_column_int(select.get(), 4);
+
+            if (revoked != 0 || require_auth != 0)
+                return {ConsumeShareStatus::kNotFound, {}};
+            if (expires_at <= now || (max_views > 0 && used_views >= max_views))
+                return {ConsumeShareStatus::kGone, {}};
+            return {ConsumeShareStatus::kDbError, {}};
         }
 
     } // namespace
@@ -426,7 +537,7 @@ namespace server_api
                        }
                        std::string bytes((std::istreambuf_iterator<char>(in)),
                                          std::istreambuf_iterator<char>());
-                       if (bytes.size() != file_size)
+                       if (in.bad() || bytes.size() != file_size)
                        {
                            send_error(res, 500, "blob_read_error", "Khong doc duoc blob day du.");
                            return;
@@ -513,6 +624,161 @@ namespace server_api
                               break;
                           }
                       });
+
+        // ---- C2: URL chia se tam thoi ----
+        // Server khong bao gio nhan NK: khoa nam sau dau # trong URL, chi o client.
+
+        server.Post(R"(/api/notes/([^/]+)/shares)",
+                    [&db, authenticator](const httplib::Request &req,
+                                         httplib::Response &res)
+                    {
+                        const auto owner_id = authenticate(req, res, authenticator);
+                        if (!owner_id)
+                            return;
+                        const std::string note_id = req.matches[1].str();
+                        if (!server_util::is_valid_canonical_id(note_id))
+                        {
+                            send_error(res, 400, "invalid_id", "note_id khong dung dinh dang.");
+                            return;
+                        }
+                        const json body = json::parse(req.body, nullptr, false);
+                        if (!body.is_object() || !body.contains("expires_in") ||
+                            !body["expires_in"].is_number_unsigned() ||
+                            (body.contains("max_views") &&
+                             !body["max_views"].is_number_unsigned()) ||
+                            body.contains("require_auth"))
+                        {
+                            // require_auth se lam o C3a; tu choi de khong tao link kem an toan hon yeu cau.
+                            send_error(res, 400, "invalid_request",
+                                       "Can expires_in (giay) va max_views (tuy chon).");
+                            return;
+                        }
+                        const auto expires_in = body["expires_in"].get<std::uint64_t>();
+                        const auto max_views = body.value("max_views", std::uint64_t{0});
+                        if (expires_in == 0 ||
+                            expires_in > static_cast<std::uint64_t>(kMaxShareSeconds) ||
+                            max_views > 1000000)
+                        {
+                            send_error(res, 400, "invalid_request",
+                                       "expires_in (1 giay den 30 ngay) hoac max_views khong hop le.");
+                            return;
+                        }
+
+                        const std::string share_id = crypto::new_object_id();
+                        const std::int64_t now = unix_time_seconds();
+                        const std::int64_t expires_at =
+                            now + static_cast<std::int64_t>(expires_in);
+
+                        const int status = db.with_db([&](sqlite3 *conn)
+                                                      {
+      if (!find_note(conn, note_id, *owner_id, true)) return 404;
+      Statement stmt(conn,
+                     "INSERT INTO shares(id, note_id, expires_at, max_views, created_at) "
+                     "VALUES(?1, ?2, ?3, ?4, ?5);");
+      if (!stmt || !bind_text(stmt.get(), 1, share_id) ||
+          !bind_text(stmt.get(), 2, note_id) ||
+          sqlite3_bind_int64(stmt.get(), 3, expires_at) != SQLITE_OK ||
+          sqlite3_bind_int64(stmt.get(), 4, static_cast<sqlite3_int64>(max_views)) != SQLITE_OK ||
+          sqlite3_bind_int64(stmt.get(), 5, now) != SQLITE_OK ||
+          sqlite3_step(stmt.get()) != SQLITE_DONE) {
+        return 500;
+      }
+      return 201; });
+
+                        if (status == 404)
+                            send_error(res, 404, "not_found", "Khong tim thay ghi chu.");
+                        else if (status != 201)
+                            send_error(res, 500, "database_error", "Khong tao duoc link chia se.");
+                        else
+                            send_json(res, 201, json{{"share_id", share_id}, {"expires_at", expires_at}});
+                    });
+
+        server.Get(R"(/s/([^/]+))",
+                   [&db, max_blob_bytes](const httplib::Request &req,
+                                         httplib::Response &res)
+                   {
+                       const auto not_found = [&res]
+                       {
+                           send_error(res, 404, "share_unavailable",
+                                      "Link khong ton tai hoac da het hieu luc.");
+                       };
+                       const std::string share_id = req.matches[1].str();
+                       // HEAD cung di vao handler GET: khong de no tieu ton luot xem.
+                       if (req.method != "GET" ||
+                           !server_util::is_valid_canonical_id(share_id))
+                       {
+                           not_found();
+                           return;
+                       }
+                       const auto now = unix_time_seconds();
+                       const auto prepared = db.with_db([&](sqlite3 *conn)
+                                                        { return prepare_share(conn, share_id, now); });
+                       if (prepared.status == ConsumeShareStatus::kNotFound)
+                       {
+                           not_found();
+                           return;
+                       }
+                       if (prepared.status == ConsumeShareStatus::kGone)
+                       {
+                           send_error(res, 410, "share_gone",
+                                      "Link da het han hoac da het so luot truy cap.");
+                           return;
+                       }
+                       if (prepared.status != ConsumeShareStatus::kOk)
+                       {
+                           send_error(res, 500, "database_error", "Khong truy xuat duoc link chia se.");
+                           return;
+                       }
+
+                       const auto &note = prepared.note;
+                       const auto path = db.blob_path_for(note.note_id);
+                       std::error_code ec;
+                       const auto file_size =
+                           path ? std::filesystem::file_size(*path, ec) : 0;
+                       if (!path || ec || file_size > max_blob_bytes ||
+                           file_size != static_cast<std::uintmax_t>(note.size_bytes))
+                       {
+                           not_found();
+                           return;
+                       }
+                       std::ifstream in(*path, std::ios::binary);
+                       if (!in)
+                       {
+                           not_found();
+                           return;
+                       }
+                       std::string bytes((std::istreambuf_iterator<char>(in)),
+                                         std::istreambuf_iterator<char>());
+                       if (in.bad() || bytes.size() != file_size)
+                       {
+                           send_error(res, 500, "blob_read_error", "Khong doc duoc blob day du.");
+                           return;
+                       }
+
+                       const auto consumed = db.with_db([&](sqlite3 *conn)
+                                                        { return consume_share(conn, share_id, now); });
+                       if (consumed.status == ConsumeShareStatus::kNotFound)
+                       {
+                           not_found();
+                           return;
+                       }
+                       if (consumed.status == ConsumeShareStatus::kGone)
+                       {
+                           send_error(res, 410, "share_gone",
+                                      "Link da het han hoac da het so luot truy cap.");
+                           return;
+                       }
+                       if (consumed.status != ConsumeShareStatus::kOk)
+                       {
+                           send_error(res, 500, "database_error", "Khong cap nhat duoc luot xem.");
+                           return;
+                       }
+
+                       res.set_header("X-Note-Id", note.note_id);
+                       res.set_header("X-Enc-Name", note.enc_name);
+                       res.set_header("Cache-Control", "no-store");
+                       res.set_content(std::move(bytes), "application/octet-stream");
+                   });
     }
 
 } // namespace server_api

@@ -3,6 +3,7 @@
 #include <sqlite3.h>
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -229,6 +230,123 @@ namespace
                                           "other", "application/octet-stream");
         ASSERT_NE(second_upload, nullptr);
         EXPECT_EQ(second_upload->status, 409);
+    }
+
+    TEST_F(NoteApiTest, C2ShareLifecycleAndViewLimit)
+    {
+        const std::string id = new_note_id();
+        const json metadata{{"id", id}, {"enc_name", "encrypted-name"}, {"wrapped_nk", wrapped_key()}};
+        ASSERT_EQ(client_->Post("/api/notes", alice_headers(), metadata.dump(), "application/json")->status, 201);
+        ASSERT_EQ(client_->Put("/api/notes/" + id + "/blob", alice_headers(), "ciphertext",
+                               "application/octet-stream")
+                      ->status,
+                  204);
+
+        const json share_body{{"expires_in", 3600}, {"max_views", 1}};
+        auto created = client_->Post("/api/notes/" + id + "/shares", alice_headers(),
+                                     share_body.dump(), "application/json");
+        ASSERT_NE(created, nullptr);
+        ASSERT_EQ(created->status, 201) << created->body;
+        const std::string share_id = json::parse(created->body)["share_id"];
+
+        auto first = client_->Get("/s/" + share_id);
+        ASSERT_NE(first, nullptr);
+        EXPECT_EQ(first->status, 200);
+        EXPECT_EQ(first->body, "ciphertext");
+
+        auto second = client_->Get("/s/" + share_id);
+        ASSERT_NE(second, nullptr);
+        EXPECT_EQ(second->status, 410);
+
+        const json unlimited{{"expires_in", 3600}, {"max_views", 0}};
+        auto unlimited_created = client_->Post("/api/notes/" + id + "/shares", alice_headers(),
+                                               unlimited.dump(), "application/json");
+        ASSERT_EQ(unlimited_created->status, 201);
+        const std::string unlimited_id = json::parse(unlimited_created->body)["share_id"];
+
+        db_->with_db([&](sqlite3 *conn)
+                     {
+                         sqlite3_stmt *stmt = nullptr;
+                         sqlite3_prepare_v2(conn,
+                                            "UPDATE shares SET expires_at = 1 WHERE id = ?1;",
+                                            -1, &stmt, nullptr);
+                         sqlite3_bind_text(stmt, 1, unlimited_id.c_str(), -1, SQLITE_TRANSIENT);
+                         sqlite3_step(stmt);
+                         sqlite3_finalize(stmt); });
+        EXPECT_EQ(client_->Get("/s/" + unlimited_id)->status, 410);
+
+        db_->with_db([&](sqlite3 *conn)
+                     {
+                         sqlite3_stmt *stmt = nullptr;
+                         sqlite3_prepare_v2(conn,
+                                            "UPDATE shares SET revoked = 1, expires_at = expires_at + 3600 "
+                                            "WHERE id = ?1;",
+                                            -1, &stmt, nullptr);
+                         sqlite3_bind_text(stmt, 1, unlimited_id.c_str(), -1, SQLITE_TRANSIENT);
+                         sqlite3_step(stmt);
+                         sqlite3_finalize(stmt); });
+        EXPECT_EQ(client_->Get("/s/" + unlimited_id)->status, 404);
+
+        auto bob_share = client_->Post("/api/notes/" + id + "/shares", bob_headers(),
+                                       share_body.dump(), "application/json");
+        ASSERT_NE(bob_share, nullptr);
+        EXPECT_EQ(bob_share->status, 404);
+    }
+
+    TEST_F(NoteApiTest, C2ShareBlobMissingDoesNotDecrementViews)
+    {
+        const std::string id = new_note_id();
+        const json metadata{{"id", id}, {"enc_name", "encrypted-name"}, {"wrapped_nk", wrapped_key()}};
+        ASSERT_EQ(client_->Post("/api/notes", alice_headers(), metadata.dump(), "application/json")->status, 201);
+        ASSERT_EQ(client_->Put("/api/notes/" + id + "/blob", alice_headers(), "ciphertext",
+                               "application/octet-stream")
+                      ->status,
+                  204);
+
+        const json share_body{{"expires_in", 3600}, {"max_views", 1}};
+        auto created = client_->Post("/api/notes/" + id + "/shares", alice_headers(),
+                                     share_body.dump(), "application/json");
+        ASSERT_NE(created, nullptr);
+        ASSERT_EQ(created->status, 201) << created->body;
+        const std::string share_id = json::parse(created->body)["share_id"];
+
+        const auto blob_path = db_->blob_path_for(id);
+        ASSERT_TRUE(blob_path.has_value());
+        std::error_code ec;
+        std::filesystem::remove(*blob_path, ec);
+        ASSERT_FALSE(ec);
+
+        auto missing = client_->Get("/s/" + share_id);
+        ASSERT_NE(missing, nullptr);
+        EXPECT_EQ(missing->status, 404);
+
+        int used_views = -1;
+        db_->with_db([&](sqlite3 *conn)
+                     {
+                         sqlite3_stmt *stmt = nullptr;
+                         sqlite3_prepare_v2(conn,
+                                            "SELECT used_views FROM shares WHERE id = ?1;",
+                                            -1, &stmt, nullptr);
+                         sqlite3_bind_text(stmt, 1, share_id.c_str(), -1, SQLITE_TRANSIENT);
+                         if (sqlite3_step(stmt) == SQLITE_ROW)
+                             used_views = sqlite3_column_int(stmt, 0);
+                         sqlite3_finalize(stmt); });
+        EXPECT_EQ(used_views, 0);
+
+        {
+            std::ofstream restored(*blob_path, std::ios::binary | std::ios::trunc);
+            restored.write("ciphertext", 10);
+            ASSERT_TRUE(restored);
+        }
+
+        auto restored_response = client_->Get("/s/" + share_id);
+        ASSERT_NE(restored_response, nullptr);
+        EXPECT_EQ(restored_response->status, 200);
+        EXPECT_EQ(restored_response->body, "ciphertext");
+
+        auto exhausted = client_->Get("/s/" + share_id);
+        ASSERT_NE(exhausted, nullptr);
+        EXPECT_EQ(exhausted->status, 410);
     }
 
 } // namespace

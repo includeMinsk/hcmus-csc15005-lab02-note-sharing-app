@@ -9,3 +9,4 @@ data/
 CMakeUserPresets.json
 data/
 *.patch
+.DS_Store

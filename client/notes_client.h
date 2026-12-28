@@ -65,4 +65,15 @@ namespace client
                                         const std::string &id, std::filesystem::path out,
                                         bool overwrite);
 
+    // ---- C2: URL chia se tam thoi ----
+
+    // NK duoc ghep sau dau '#'; server chi tao share_id va luu expires_at/max_views.
+    std::string create_share(const ApiClient &api, crypto::ByteView uk,
+                             const std::string &note_id,
+                             std::uint64_t expires_in, std::uint64_t max_views);
+
+    // parse URL, tai blob cong khai, giai ma va luu tep.
+    std::filesystem::path open_share(const std::string &url,
+                                     std::filesystem::path out, bool overwrite);
+
 } // namespace client
