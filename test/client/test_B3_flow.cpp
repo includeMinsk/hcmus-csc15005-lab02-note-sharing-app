@@ -131,6 +131,23 @@ namespace
             EXPECT_NE(e.path().extension(), ".part");
     }
 
+    TEST_F(NoteFlowTest, ForceDoesNotReplaceDirectory)
+    {
+        const client::ApiClient api(url_);
+        const std::string id = client::upload_file(
+            api, uk_, write("directory-guard.txt", std::string(1000, 'z')));
+
+        const fs::path destination = dir_ / "destination-dir";
+        fs::create_directory(destination);
+
+        EXPECT_THROW(client::download_file(api, uk_, id, destination, true),
+                     client::ClientError);
+        EXPECT_TRUE(fs::is_directory(destination));
+
+        for (const auto &entry : fs::directory_iterator(dir_))
+            EXPECT_NE(entry.path().extension(), ".part");
+    }
+
     TEST(NoteFileName, RejectsPaths)
     {
         for (const char *bad : {"", "..", "../a", "a/b", "a\\b", "C:x", "a\nb"})

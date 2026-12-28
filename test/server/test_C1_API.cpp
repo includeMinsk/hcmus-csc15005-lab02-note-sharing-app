@@ -3,6 +3,7 @@
 #include <sqlite3.h>
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -290,6 +291,62 @@ namespace
                                        share_body.dump(), "application/json");
         ASSERT_NE(bob_share, nullptr);
         EXPECT_EQ(bob_share->status, 404);
+    }
+
+    TEST_F(NoteApiTest, C2ShareBlobMissingDoesNotDecrementViews)
+    {
+        const std::string id = new_note_id();
+        const json metadata{{"id", id}, {"enc_name", "encrypted-name"}, {"wrapped_nk", wrapped_key()}};
+        ASSERT_EQ(client_->Post("/api/notes", alice_headers(), metadata.dump(), "application/json")->status, 201);
+        ASSERT_EQ(client_->Put("/api/notes/" + id + "/blob", alice_headers(), "ciphertext",
+                               "application/octet-stream")
+                      ->status,
+                  204);
+
+        const json share_body{{"expires_in", 3600}, {"max_views", 1}};
+        auto created = client_->Post("/api/notes/" + id + "/shares", alice_headers(),
+                                     share_body.dump(), "application/json");
+        ASSERT_NE(created, nullptr);
+        ASSERT_EQ(created->status, 201) << created->body;
+        const std::string share_id = json::parse(created->body)["share_id"];
+
+        const auto blob_path = db_->blob_path_for(id);
+        ASSERT_TRUE(blob_path.has_value());
+        std::error_code ec;
+        std::filesystem::remove(*blob_path, ec);
+        ASSERT_FALSE(ec);
+
+        auto missing = client_->Get("/s/" + share_id);
+        ASSERT_NE(missing, nullptr);
+        EXPECT_EQ(missing->status, 404);
+
+        int used_views = -1;
+        db_->with_db([&](sqlite3 *conn)
+                     {
+                         sqlite3_stmt *stmt = nullptr;
+                         sqlite3_prepare_v2(conn,
+                                            "SELECT used_views FROM shares WHERE id = ?1;",
+                                            -1, &stmt, nullptr);
+                         sqlite3_bind_text(stmt, 1, share_id.c_str(), -1, SQLITE_TRANSIENT);
+                         if (sqlite3_step(stmt) == SQLITE_ROW)
+                             used_views = sqlite3_column_int(stmt, 0);
+                         sqlite3_finalize(stmt); });
+        EXPECT_EQ(used_views, 0);
+
+        {
+            std::ofstream restored(*blob_path, std::ios::binary | std::ios::trunc);
+            restored.write("ciphertext", 10);
+            ASSERT_TRUE(restored);
+        }
+
+        auto restored_response = client_->Get("/s/" + share_id);
+        ASSERT_NE(restored_response, nullptr);
+        EXPECT_EQ(restored_response->status, 200);
+        EXPECT_EQ(restored_response->body, "ciphertext");
+
+        auto exhausted = client_->Get("/s/" + share_id);
+        ASSERT_NE(exhausted, nullptr);
+        EXPECT_EQ(exhausted->status, 410);
     }
 
 } // namespace

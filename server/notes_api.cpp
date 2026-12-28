@@ -182,57 +182,89 @@ namespace server_api
         };
 
         // Doc metadata va tang luot xem trong cung db.with_db lock.
-        ConsumeShareResult consume_share(sqlite3 *db, std::string_view share_id)
+        ConsumeShareResult prepare_share(sqlite3 *db, std::string_view share_id,
+                                         std::int64_t now)
         {
-            SharedNote note;
-            std::int64_t expires_at = 0;
-            std::int64_t max_views = 0;
-            std::int64_t used_views = 0;
-            int require_auth = 0;
-            int revoked = 0;
+            Statement select(
+                db,
+                "SELECT s.note_id, s.expires_at, s.max_views, s.used_views, "
+                "s.require_auth, s.revoked, n.enc_name, n.size_bytes "
+                "FROM shares s JOIN notes n ON n.id = s.note_id WHERE s.id = ?1;");
+            if (!select || !bind_text(select.get(), 1, share_id))
+                return {ConsumeShareStatus::kDbError, {}};
 
-            {
-                Statement select(
-                    db,
-                    "SELECT s.note_id, s.expires_at, s.max_views, s.used_views, "
-                    "s.require_auth, s.revoked, n.enc_name, n.size_bytes "
-                    "FROM shares s JOIN notes n ON n.id = s.note_id WHERE s.id = ?1;");
-                if (!select || !bind_text(select.get(), 1, share_id))
-                    return {ConsumeShareStatus::kDbError, {}};
-                if (sqlite3_step(select.get()) != SQLITE_ROW)
-                    return {ConsumeShareStatus::kNotFound, {}};
+            const int rc = sqlite3_step(select.get());
+            if (rc == SQLITE_DONE)
+                return {ConsumeShareStatus::kNotFound, {}};
+            if (rc != SQLITE_ROW)
+                return {ConsumeShareStatus::kDbError, {}};
 
-                const auto *note_value = sqlite3_column_text(select.get(), 0);
-                const auto *name_value = sqlite3_column_text(select.get(), 6);
-                note.note_id = note_value ? std::string(reinterpret_cast<const char *>(note_value)) : std::string{};
-                expires_at = sqlite3_column_int64(select.get(), 1);
-                max_views = sqlite3_column_int64(select.get(), 2);
-                used_views = sqlite3_column_int64(select.get(), 3);
-                require_auth = sqlite3_column_int(select.get(), 4);
-                revoked = sqlite3_column_int(select.get(), 5);
-                note.enc_name = name_value ? std::string(reinterpret_cast<const char *>(name_value)) : std::string{};
-                note.size_bytes = sqlite3_column_int64(select.get(), 7);
-            } // Statement select da duoc finalize truoc khi UPDATE.
+            const std::int64_t expires_at = sqlite3_column_int64(select.get(), 1);
+            const std::int64_t max_views = sqlite3_column_int64(select.get(), 2);
+            const std::int64_t used_views = sqlite3_column_int64(select.get(), 3);
+            const int require_auth = sqlite3_column_int(select.get(), 4);
+            const int revoked = sqlite3_column_int(select.get(), 5);
 
             if (revoked != 0)
                 return {ConsumeShareStatus::kNotFound, {}};
-            if (expires_at <= unix_time_seconds() ||
-                (max_views > 0 && used_views >= max_views))
+            if (expires_at <= now || (max_views > 0 && used_views >= max_views))
                 return {ConsumeShareStatus::kGone, {}};
             if (require_auth != 0)
                 return {ConsumeShareStatus::kNotFound, {}};
 
+            const auto *note_value = sqlite3_column_text(select.get(), 0);
+            const auto *name_value = sqlite3_column_text(select.get(), 6);
+            SharedNote note{
+                note_value ? std::string(reinterpret_cast<const char *>(note_value)) : std::string{},
+                name_value ? std::string(reinterpret_cast<const char *>(name_value)) : std::string{},
+                sqlite3_column_int64(select.get(), 7)};
+            return {ConsumeShareStatus::kOk, std::move(note)};
+        }
+
+        // Chỉ sau khi blob đã đọc thành công mới tăng lượt xem bằng UPDATE có điều kiện.
+        ConsumeShareResult consume_share(sqlite3 *db, std::string_view share_id,
+                                         std::int64_t now)
+        {
             Statement update(
                 db,
                 "UPDATE shares SET used_views = used_views + 1 "
                 "WHERE id = ?1 AND revoked = 0 AND require_auth = 0 "
                 "AND expires_at > ?2 AND (max_views = 0 OR used_views < max_views);");
             if (!update || !bind_text(update.get(), 1, share_id) ||
-                sqlite3_bind_int64(update.get(), 2, unix_time_seconds()) != SQLITE_OK ||
-                sqlite3_step(update.get()) != SQLITE_DONE || sqlite3_changes(db) != 1)
+                sqlite3_bind_int64(update.get(), 2, now) != SQLITE_OK)
                 return {ConsumeShareStatus::kDbError, {}};
 
-            return {ConsumeShareStatus::kOk, std::move(note)};
+            const int rc = sqlite3_step(update.get());
+            if (rc != SQLITE_DONE)
+                return {ConsumeShareStatus::kDbError, {}};
+            if (sqlite3_changes(db) == 1)
+                return {ConsumeShareStatus::kOk, {}};
+
+            // UPDATE không đổi dòng: phân loại lại share để trả 404/410/500 đúng.
+            Statement select(
+                db,
+                "SELECT expires_at, max_views, used_views, require_auth, revoked "
+                "FROM shares WHERE id = ?1;");
+            if (!select || !bind_text(select.get(), 1, share_id))
+                return {ConsumeShareStatus::kDbError, {}};
+
+            const int select_rc = sqlite3_step(select.get());
+            if (select_rc == SQLITE_DONE)
+                return {ConsumeShareStatus::kNotFound, {}};
+            if (select_rc != SQLITE_ROW)
+                return {ConsumeShareStatus::kDbError, {}};
+
+            const std::int64_t expires_at = sqlite3_column_int64(select.get(), 0);
+            const std::int64_t max_views = sqlite3_column_int64(select.get(), 1);
+            const std::int64_t used_views = sqlite3_column_int64(select.get(), 2);
+            const int require_auth = sqlite3_column_int(select.get(), 3);
+            const int revoked = sqlite3_column_int(select.get(), 4);
+
+            if (revoked != 0 || require_auth != 0)
+                return {ConsumeShareStatus::kNotFound, {}};
+            if (expires_at <= now || (max_views > 0 && used_views >= max_views))
+                return {ConsumeShareStatus::kGone, {}};
+            return {ConsumeShareStatus::kDbError, {}};
         }
 
     } // namespace
@@ -505,7 +537,7 @@ namespace server_api
                        }
                        std::string bytes((std::istreambuf_iterator<char>(in)),
                                          std::istreambuf_iterator<char>());
-                       if (bytes.size() != file_size)
+                       if (in.bad() || bytes.size() != file_size)
                        {
                            send_error(res, 500, "blob_read_error", "Khong doc duoc blob day du.");
                            return;
@@ -679,25 +711,27 @@ namespace server_api
                            not_found();
                            return;
                        }
-                       const auto result = db.with_db([&](sqlite3 *conn)
-                                                      { return consume_share(conn, share_id); });
-                       if (result.status == ConsumeShareStatus::kNotFound)
+                       const auto now = unix_time_seconds();
+                       const auto prepared = db.with_db([&](sqlite3 *conn)
+                                                        { return prepare_share(conn, share_id, now); });
+                       if (prepared.status == ConsumeShareStatus::kNotFound)
                        {
                            not_found();
                            return;
                        }
-                       if (result.status == ConsumeShareStatus::kGone)
+                       if (prepared.status == ConsumeShareStatus::kGone)
                        {
                            send_error(res, 410, "share_gone",
                                       "Link da het han hoac da het so luot truy cap.");
                            return;
                        }
-                       if (result.status != ConsumeShareStatus::kOk)
+                       if (prepared.status != ConsumeShareStatus::kOk)
                        {
                            send_error(res, 500, "database_error", "Khong truy xuat duoc link chia se.");
                            return;
                        }
-                       const auto &note = result.note;
+
+                       const auto &note = prepared.note;
                        const auto path = db.blob_path_for(note.note_id);
                        std::error_code ec;
                        const auto file_size =
@@ -709,13 +743,38 @@ namespace server_api
                            return;
                        }
                        std::ifstream in(*path, std::ios::binary);
+                       if (!in)
+                       {
+                           not_found();
+                           return;
+                       }
                        std::string bytes((std::istreambuf_iterator<char>(in)),
                                          std::istreambuf_iterator<char>());
-                       if (bytes.size() != file_size)
+                       if (in.bad() || bytes.size() != file_size)
                        {
                            send_error(res, 500, "blob_read_error", "Khong doc duoc blob day du.");
                            return;
                        }
+
+                       const auto consumed = db.with_db([&](sqlite3 *conn)
+                                                        { return consume_share(conn, share_id, now); });
+                       if (consumed.status == ConsumeShareStatus::kNotFound)
+                       {
+                           not_found();
+                           return;
+                       }
+                       if (consumed.status == ConsumeShareStatus::kGone)
+                       {
+                           send_error(res, 410, "share_gone",
+                                      "Link da het han hoac da het so luot truy cap.");
+                           return;
+                       }
+                       if (consumed.status != ConsumeShareStatus::kOk)
+                       {
+                           send_error(res, 500, "database_error", "Khong cap nhat duoc luot xem.");
+                           return;
+                       }
+
                        res.set_header("X-Note-Id", note.note_id);
                        res.set_header("X-Enc-Name", note.enc_name);
                        res.set_header("Cache-Control", "no-store");

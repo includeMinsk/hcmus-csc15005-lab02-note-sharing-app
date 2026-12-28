@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 #include <httplib.h>
-
+#include "crypto/crypto.h"
 #include <fstream>
 #include <filesystem>
 #include <iterator>
@@ -158,6 +158,22 @@ namespace
 
         server.stop();
         worker.join();
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    
+    TEST(NotesClient, C2OpenRejectsDirectoryBeforeRequest)
+    {
+        const auto dir = std::filesystem::temp_directory_path() /
+                         ("noteshare_c2_dir_" + crypto::new_object_id());
+        std::filesystem::create_directory(dir);
+
+        const std::string nk = crypto::base64url_encode(crypto::random_secure(32));
+        const std::string url = "http://127.0.0.1:1/s/" + crypto::new_object_id() + "#" + nk;
+
+        EXPECT_THROW(client::open_share(url, dir, true), client::ClientError);
+        EXPECT_TRUE(std::filesystem::is_directory(dir));
+
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
     }
