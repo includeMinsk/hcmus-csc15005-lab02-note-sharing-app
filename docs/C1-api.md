@@ -1,10 +1,11 @@
 # C1: Đặc tả API ghi chú
 
 Tài liệu này quy định cụ thể các route HTTP cho API server thuộc C1. Nội dung
-không bao gồm CLI (A3/C1 CLI), mã hóa phía client (B3) hoặc chia sẻ tạm thời
-(C2/C3).
+không bao gồm CLI (xem `A3-cli.md`) và mã hóa phía client (B3). Phần chia sẻ tạm
+thời (C2, C3a) nằm ở cuối tài liệu.
 
-Tất cả route ghi chú đều yêu cầu người dùng đã xác thực. Server lấy `owner_id`
+Tất cả route đều yêu cầu người dùng đã xác thực, trừ `GET /s/{share_id}` (chỉ yêu
+cầu khi link được tạo với `require_auth`). Server lấy `owner_id`
 từ thông tin xác thực của request; client không được gửi `owner_id`. Cho đến khi
 A2 cung cấp chức năng xác minh JWT, server sẽ từ chối các route này thay vì chấp
 nhận token dùng cho phát triển. Module route C1 nhận một hàm xác thực được
@@ -20,8 +21,9 @@ truyền từ bên ngoài để có thể kiểm thử API độc lập với A2
 | `GET /api/notes/{id}`         | —                                                  | `200`, JSON metadata ghi chú                              |
 | `GET /api/notes/{id}/blob`    | —                                                  | `200`, byte thô                                           |
 | `DELETE /api/notes/{id}`      | —                                                  | `204`                                                     |
-| `POST /api/notes/{id}/shares` | JSON: `expires_in`, tùy chọn `max_views`           | `201`, JSON `{ "share_id": ..., "expires_at": ... }`      |
-| `GET /s/{share_id}`           | —                                                  | `200`, blob mã hóa cùng headers `X-Note-Id`, `X-Enc-Name` |
+| `POST /api/notes/{id}/shares` | JSON: `expires_in`, tùy chọn `max_views`, `require_auth` | `201`, JSON `{ "share_id": ..., "expires_at": ... }` |
+| `GET /s/{share_id}` | — | `200`, blob mã hóa cùng headers `X-Note-Id`, `X-Enc-Name` |
+| `DELETE /api/shares/{share_id}` | — | `204` |
 
 JSON metadata trả về cho mỗi ghi chú hoàn chỉnh gồm `id`, `enc_name`,
 `wrapped_nk`, `size_bytes` và `created_at` (thời gian Unix tính bằng giây).
@@ -50,23 +52,40 @@ một lần và có giới hạn 51 MiB.
   theo, đồng thời file blob được xóa. API tự tạo đường dẫn lưu trữ từ note ID đã
   được kiểm tra; không sử dụng đường dẫn file do client cung cấp.
 
-## Chia sẻ tạm thời C2
+## Chia sẻ tạm thời (C2, C3a)
 
-- `POST /api/notes/{id}/shares` yêu cầu JWT và chỉ chủ sở hữu ghi chú mới được tạo share.
-  Request có `expires_in` tính bằng giây (1 giây đến tối đa 30 ngày) và tùy chọn
-  `max_views` (`0` nghĩa không giới hạn). Server sinh `share_id` ngẫu nhiên 128 bit;
-  client không được gửi `share_id`.
-- `GET /s/{share_id}` không nhận NK; NK chỉ nằm sau dấu `#` trong URL:
-  `http://host:port/s/{share_id}#{nk_base64url}` và phần sau `#` không gửi lên server.
-  Mỗi lần server trả thành công blob `application/octet-stream` được tính đúng một
-  lượt trong `used_views`. Giải mã sai khóa ở client không hoàn tác lượt đã tính.
-- Server kiểm tra share còn hiệu lực trước khi đọc blob. Sau đó đọc blob đầy đủ,
-  rồi mới cập nhật `used_views` bằng một câu `UPDATE` có điều kiện chống vượt hạn và
-  race condition. Nếu blob không tồn tại, đọc không đầy đủ hoặc metadata blob sai,
-  server trả `404` và không trừ/tăng lượt. Cả trường hợp sai khóa phía client đều
-  đã tạo thành công response blob nên vẫn tính lượt.
-- `404` dùng cho share không tồn tại hoặc đã hủy. `410` dùng cho share đã hết hạn
-  hoặc hết `max_views`. Share hợp lệ phải có `max_views = 0` hoặc
-  `used_views < max_views`.
-- Response `GET /s/{share_id}` đưa `X-Note-Id` và `X-Enc-Name` trong header để client
-  dùng NK trong fragment giải mã tên và blob. Header này không chứa khóa ghi chú.
+### `POST /api/notes/{id}/shares`
+
+Cần JWT; chỉ chủ ghi chú (đã upload blob) được tạo link.
+
+- `expires_in`: bắt buộc, tính bằng giây, từ 1 đến 2592000 (30 ngày).
+- `max_views`: tùy chọn, từ 0 đến 1000000; `0` là không giới hạn.
+- `require_auth`: tùy chọn, kiểu boolean, mặc định `false`.
+
+Server sinh `share_id` ngẫu nhiên 128 bit; client không chọn được giá trị này.
+
+Lỗi: `400` (body hoặc ID sai), `401`, `404` (không có ghi chú hoặc không phải chủ), `500`.
+
+### `GET /s/{share_id}`
+
+URL đầy đủ là `http://host:port/s/{share_id}#{nk_base64url}`. NK nằm sau `#` nên
+không được gửi lên server. `X-Note-Id` và `X-Enc-Name` không chứa khóa.
+
+| Mã | Ý nghĩa |
+| --- | --- |
+| `401` | Link yêu cầu đăng nhập nhưng thiếu token hợp lệ |
+| `404` | Không tồn tại, đã hủy, ID sai định dạng hoặc thiếu blob |
+| `410` | Hết hạn hoặc hết `max_views` |
+| `500` | Lỗi database hoặc đọc blob |
+
+Link đã hủy, hết hạn hoặc hết lượt được báo `404`/`410` trước khi xét đăng nhập.
+
+Server kiểm tra link và quyền, đọc đủ blob, rồi mới tăng `used_views` bằng một câu
+`UPDATE` có điều kiện để không vượt giới hạn khi có nhiều request cùng lúc. Chỉ
+response `200` tính lượt; giải mã sai khóa ở client không hoàn lại lượt.
+
+### `DELETE /api/shares/{share_id}`
+
+Cần JWT; chỉ chủ ghi chú hủy được. Hủy lại link đã hủy vẫn trả `204`.
+
+Lỗi: `400` (ID sai), `401`, `404` (không tồn tại hoặc không phải chủ), `500`.

@@ -68,46 +68,6 @@ namespace client
             return candidate;
         }
 
-        void probe_directory_writable(const fs::path &parent)
-        {
-            std::error_code ec;
-            const fs::file_status parent_status = fs::status(parent, ec);
-            if (ec)
-                throw ClientError("Khong kiem tra duoc thu muc dich: " + ec.message());
-            if (!fs::is_directory(parent_status))
-                throw ClientError("Thu muc dich khong ton tai.");
-
-            // Tao/xoa tep thu ngay trong thu muc dich de kiem tra quyen ghi thuc te.
-            fs::path probe = parent / fs::u8path("." +
-                                                 crypto::base64url_encode(crypto::random_bytes(6)) + ".writetest");
-            {
-                std::ofstream os(probe, std::ios::binary | std::ios::trunc);
-                if (!os)
-                    throw ClientError("Khong co quyen ghi vao thu muc dich.");
-            }
-            fs::remove(probe, ec);
-            if (ec)
-                throw ClientError("Khong the xoa tep kiem tra quyen ghi: " + ec.message());
-        }
-
-        void probe_output_writable(const fs::path &out)
-        {
-            if (out.empty())
-                throw ClientError("Duong dan dich rong.");
-
-            std::error_code ec;
-            const fs::file_status status = fs::status(out, ec);
-            if (ec && ec != std::errc::no_such_file_or_directory)
-                throw ClientError("Khong kiem tra duoc duong dan dich: " + ec.message());
-            if (fs::is_directory(status))
-                throw ClientError("Duong dan dich la thu muc: hay chi dinh ten tep bang -o.");
-
-            fs::path parent = out.parent_path();
-            if (parent.empty())
-                parent = fs::u8path(".");
-            probe_directory_writable(parent);
-        }
-
     } // namespace
 
     void upload_note(const ApiClient &api, const std::string &id, const std::string &enc_name,
@@ -211,15 +171,13 @@ namespace client
 
         // Khong bao gio thay the mot thu muc bang tep, du khi --force.
         // Kiem tra nay can nam o ham chung vi download va open_share cung dung no.
-        // status(): tep chua ton tai la binh thuong (file_type::not_found), khong phai loi.
-        const fs::file_status status = fs::status(out, ec);
-        if (ec && ec != std::errc::no_such_file_or_directory)
-        {
-            throw ClientError("Khong kiem tra duoc duong dan dich: " + ec.message());
-        }
-        if (fs::is_directory(status))
+        if (fs::is_directory(out, ec))
         {
             throw ClientError("Duong dan dich la thu muc: hay chi dinh ten tep bang -o.");
+        }
+        if (ec)
+        {
+            throw ClientError("Khong kiem tra duoc duong dan dich: " + ec.message());
         }
 
         if (!overwrite)
@@ -311,13 +269,12 @@ namespace client
             throw ClientError("Tep dich da ton tai. Dung --force de ghi de hoac -o de doi ten.");
         }
 
-        probe_output_writable(out);
+        std::istringstream cipher(fetch_blob(), std::ios::in | std::ios::binary);
 
         fs::path temp = out;
         temp += "." + crypto::base64url_encode(crypto::random_bytes(6)) + ".part";
         try
         {
-            std::istringstream cipher(fetch_blob(), std::ios::in | std::ios::binary);
             std::ofstream os(temp, std::ios::binary | std::ios::trunc);
             if (!os)
                 throw ClientError("Khong tao duoc tep dich.");
@@ -410,12 +367,6 @@ namespace client
             throw ClientError("Tep dich da ton tai. Dung --force de ghi de hoac -o de doi ten.");
         if (!out.empty() && out.has_parent_path() && !fs::is_directory(out.parent_path()))
             throw ClientError("Thu muc dich khong ton tai.");
-
-        // Kiem tra quyen ghi TRUOC khi GET /s/{id}, vi server tinh mot luot khi tra blob.
-        if (!out.empty())
-            probe_output_writable(out);
-        else
-            probe_directory_writable(fs::u8path("."));
 
         const ApiClient api(link.server_url); // khong set_token
         const ApiResponse res = api.request_ok("GET", "/s/" + link.share_id);

@@ -9,24 +9,31 @@
 | `client whoami`                                             | Xem phiên hiện tại và thời điểm hết hạn (không gọi mạng).                    |
 | `client logout`                                             | Xóa phiên trên máy này. Token cũ vẫn hợp lệ trên server cho đến khi hết hạn. |
 | `client info`                                               | Phiên bản OpenSSL và trạng thái Argon2id.                                    |
-| `client share <id> [--expires <giây>] [--max-views <lượt>]` | Tạo link chia sẻ tạm thời cho ghi chú.                                       |
-| `client open "<url>" [-o <tệp>] [--force]`                  | Tải blob công khai, tách NK sau `#`, rồi giải mã và lưu tệp.                 |
+| `client share <id> [--expires <giây>] [--max-views <lượt>] [--require-auth]` | Tạo link chia sẻ tạm thời cho ghi chú. |
+| `client open "<url>" [-o <tệp>] [--force]` | Tải blob theo link, tách NK sau `#`, rồi giải mã và lưu tệp. |
+| `client revoke <share_id>` | Hủy link chia sẻ của mình. |
 
-## Chia sẻ tạm thời C2
+## Chia sẻ tạm thời (C2, C3a)
 
 - `share` yêu cầu phiên đăng nhập và mật khẩu để mở UK, sau đó lấy NK đã bọc của
   ghi chú. URL có dạng `http://host:port/s/{share_id}#{nk_base64url}`; phần sau `#`
   là NK và không được gửi trong request đến server.
-- `--expires` mặc định là 3600 giây; `--max-views 0` nghĩa không giới hạn lượt.
-- `open` không yêu cầu đăng nhập ở C2. Lệnh tách share ID trước `#`, giải mã NK sau
-  `#`, tải blob, xác thực chunk AES-GCM và lưu file. Dùng `-o` để chọn tên/tệp đích;
-  dùng `--force` để ghi đè.
-- Server chỉ tăng lượt khi đã kiểm tra link còn hiệu lực, đọc blob thành công và
-  cập nhật database thành công. Blob thiếu hoặc đọc hỏng không tiêu lượt. Mỗi response
-  blob `200` tính một lượt, kể cả khi người dùng sai khóa và không giải mã được;
-  sai khóa không hoàn lại lượt.
-- `404` nghĩa share không tồn tại/đã hủy hoặc blob không tồn tại; `410` nghĩa hết hạn
-  hoặc hết số lượt. Chưa hỗ trợ revoke qua CLI trong C2.
+- `--expires` mặc định là 3600 giây, tối đa 30 ngày; `--max-views 0` (mặc định)
+  nghĩa không giới hạn lượt.
+- `--require-auth`: người mở phải đăng nhập. Tài khoản nào đã đăng nhập và có link
+  đều mở được.
+- `open` không yêu cầu đăng nhập với link thường. Nếu có phiên còn hạn, token chỉ
+  được gửi khi địa chỉ server trong link trùng khớp địa chỉ đã đăng nhập
+  (`localhost` và `127.0.0.1` được coi là khác nhau).
+- Không có `-o` mà tên gốc đã tồn tại thì lưu thành `tên (1).đuôi`. `--force` cho
+  phép ghi đè tệp, nhưng không bao giờ thay một thư mục.
+- `revoke` cần đăng nhập và chỉ chủ ghi chú hủy được. `share_id` là đoạn giữa
+  `/s/` và `#` trong link. Hủy link không thu hồi được tệp người nhận đã tải.
+- Server chỉ tăng lượt khi link còn hiệu lực, người mở đủ quyền và blob đọc thành
+  công. Mỗi response `200` tính một lượt, kể cả khi người nhận sai khóa hoặc không
+  lưu được tệp.
+- `401` nghĩa link yêu cầu đăng nhập; `404` nghĩa không tồn tại, đã hủy hoặc thiếu
+  blob; `410` nghĩa hết hạn hoặc hết lượt.
 
 Địa chỉ server: `--server`, hoặc biến `LAB02_SERVER`, mặc định `http://127.0.0.1:8080`. Chỉ hỗ trợ `http://`.
 Thư mục phiên: `$LAB02_HOME`, hoặc `~/.lab02` (Windows: `%APPDATA%\lab02`).

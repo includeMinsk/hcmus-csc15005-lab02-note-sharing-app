@@ -12,6 +12,7 @@
 
 #include "api_client.h"
 #include "crypto/types.h"
+#include "session_store.h"
 
 namespace client
 {
@@ -67,13 +68,19 @@ namespace client
 
     // ---- C2: URL chia se tam thoi ----
 
-    // NK duoc ghep sau dau '#'; server chi tao share_id va luu expires_at/max_views.
+    // NK duoc ghep sau dau '#'; server chi tao share_id, luu expires_at/max_views/require_auth.
     std::string create_share(const ApiClient &api, crypto::ByteView uk,
                              const std::string &note_id,
-                             std::uint64_t expires_in, std::uint64_t max_views);
+                             std::uint64_t expires_in, std::uint64_t max_views,
+                             bool require_auth = false);
 
-    // parse URL, tai blob cong khai, giai ma va luu tep.
+    // C3a: chu ghi chu huy link. api phai co token.
+    void revoke_share(const ApiClient &api, const std::string &share_id);
+
+    // parse URL, tai blob, giai ma va luu tep. session != nullptr: gui token
+    // CHI khi dia chi server cua link trung voi server da dang nhap.
     std::filesystem::path open_share(const std::string &url,
-                                     std::filesystem::path out, bool overwrite);
+                                     std::filesystem::path out, bool overwrite,
+                                     const Session *session = nullptr);
 
 } // namespace client
