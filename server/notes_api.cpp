@@ -732,7 +732,7 @@ namespace server_api
 
                        const auto &note = prepared.note;
                        // C3a: kiem tra JWT TRUOC khi doc blob va tru luot.
-                       if (note.require_auth && (!authenticator || !authenticator(req)))
+                       if (note.require_auth && !authenticate(req, res, authenticator))
                        {
                            send_error(res, 401, "unauthorized", "Link nay yeu cau dang nhap.");
                            return;

@@ -348,5 +348,21 @@ namespace
         ASSERT_NE(exhausted, nullptr);
         EXPECT_EQ(exhausted->status, 410);
     }
+    
+    TEST_F(NoteApiTest, CreateShareRejectsNonJsonContentType)
+    {
+        const std::string id = new_note_id();
+        const json metadata{{"id", id}, {"enc_name", "encrypted-name"}, {"wrapped_nk", wrapped_key()}};
+        ASSERT_EQ(client_->Post("/api/notes", alice_headers(), metadata.dump(), "application/json")->status, 201);
+        ASSERT_EQ(client_->Put("/api/notes/" + id + "/blob", alice_headers(), "ciphertext",
+                               "application/octet-stream")
+                      ->status,
+                  204);
 
+        auto res = client_->Post("/api/notes/" + id + "/shares", alice_headers(),
+                                 R"({"expires_in":3600,"max_views":1})",
+                                 "text/plain");
+        ASSERT_NE(res, nullptr);
+        EXPECT_EQ(res->status, 415);
+    }
 } // namespace

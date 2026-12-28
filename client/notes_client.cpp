@@ -68,6 +68,54 @@ namespace client
             return candidate;
         }
 
+        void probe_directory_writable(const fs::path &parent)
+        {
+            std::error_code ec;
+            const fs::file_status parent_status = fs::status(parent, ec);
+            if (ec)
+                throw ClientError("Khong kiem tra duoc thu muc dich: " + ec.message());
+            if (!fs::is_directory(parent_status))
+                throw ClientError("Thu muc dich khong ton tai.");
+
+            // Tao/xoa tep thu ngay trong thu muc dich de kiem tra quyen ghi thuc te.
+            fs::path probe = parent / fs::u8path("." +
+                                                 crypto::base64url_encode(crypto::random_bytes(6)) + ".writetest");
+            {
+                std::ofstream os(probe, std::ios::binary | std::ios::trunc);
+                if (!os)
+                    throw ClientError("Khong co quyen ghi vao thu muc dich.");
+            }
+            fs::remove(probe, ec);
+            if (ec)
+                throw ClientError("Khong the xoa tep kiem tra quyen ghi: " + ec.message());
+        }
+
+        void probe_output_writable(const fs::path &out)
+        {
+            if (out.empty())
+                throw ClientError("Duong dan dich rong.");
+
+            std::error_code ec;
+            const fs::file_status status = fs::status(out, ec);
+            if (ec && ec != std::errc::no_such_file_or_directory)
+                throw ClientError("Khong kiem tra duoc duong dan dich: " + ec.message());
+            if (fs::is_directory(status))
+                throw ClientError("Duong dan dich la thu muc: hay chi dinh ten tep bang -o.");
+
+            fs::path parent = out.parent_path();
+            if (parent.empty())
+                parent = fs::u8path(".");
+            probe_directory_writable(parent);
+        }
+
+        std::string normalize_origin(std::string url)
+        {
+            while (!url.empty() && url.back() == '/')
+                url.pop_back();
+            std::transform(url.begin(), url.end(), url.begin(), [](unsigned char c)
+                           { return static_cast<char>(std::tolower(c)); });
+            return url;
+        }
     } // namespace
 
     void upload_note(const ApiClient &api, const std::string &id, const std::string &enc_name,
@@ -171,13 +219,15 @@ namespace client
 
         // Khong bao gio thay the mot thu muc bang tep, du khi --force.
         // Kiem tra nay can nam o ham chung vi download va open_share cung dung no.
-        if (fs::is_directory(out, ec))
-        {
-            throw ClientError("Duong dan dich la thu muc: hay chi dinh ten tep bang -o.");
-        }
-        if (ec)
+        // status(): tep chua ton tai la binh thuong (file_type::not_found), khong phai loi.
+        const fs::file_status status = fs::status(out, ec);
+        if (ec && ec != std::errc::no_such_file_or_directory)
         {
             throw ClientError("Khong kiem tra duoc duong dan dich: " + ec.message());
+        }
+        if (fs::is_directory(status))
+        {
+            throw ClientError("Duong dan dich la thu muc: hay chi dinh ten tep bang -o.");
         }
 
         if (!overwrite)
@@ -269,12 +319,13 @@ namespace client
             throw ClientError("Tep dich da ton tai. Dung --force de ghi de hoac -o de doi ten.");
         }
 
-        std::istringstream cipher(fetch_blob(), std::ios::in | std::ios::binary);
-
+        probe_output_writable(out);
+        
         fs::path temp = out;
         temp += "." + crypto::base64url_encode(crypto::random_bytes(6)) + ".part";
         try
         {
+            std::istringstream cipher(fetch_blob(), std::ios::in | std::ios::binary);
             std::ofstream os(temp, std::ios::binary | std::ios::trunc);
             if (!os)
                 throw ClientError("Khong tao duoc tep dich.");
@@ -341,7 +392,7 @@ namespace client
     }
 
     std::string create_share(const ApiClient &api, crypto::ByteView uk, const std::string &note_id,
-                             std::uint64_t expires_in, std::uint64_t max_views)
+                             std::uint64_t expires_in, std::uint64_t max_views, bool require_auth)
     {
         const NoteInfo note = get_note(api, note_id);
         if (note.id != note_id)
@@ -349,7 +400,7 @@ namespace client
         const crypto::SecureBytes nk = note_key_of(uk, note);
 
         const json res = api.post_json(note_path(note_id) + "/shares",
-                                       {{"expires_in", expires_in}, {"max_views", max_views}});
+                                       {{"expires_in", expires_in}, {"max_views", max_views}, {"require_auth", require_auth}});
         const auto it = res.find("share_id");
         if (it == res.end() || !it->is_string() ||
             !crypto::is_valid_object_id(it->get<std::string>()))
@@ -359,7 +410,14 @@ namespace client
                crypto::base64url_encode(nk);
     }
 
-    fs::path open_share(const std::string &url, fs::path out, bool overwrite)
+    void revoke_share(const ApiClient &api, const std::string &share_id)
+    {
+        if (!crypto::is_valid_object_id(share_id))
+            throw ClientError("share_id khong hop le.");
+        api.request_ok("DELETE", "/api/shares/" + share_id);
+    }
+    
+    fs::path open_share(const std::string &url, fs::path out, bool overwrite, const Session *session)
     {
         const ShareLink link = parse_share_url(url);
         // Kiem tra tep dich TRUOC khi goi server, vi moi lan GET ton mot luot xem.
@@ -368,7 +426,19 @@ namespace client
         if (!out.empty() && out.has_parent_path() && !fs::is_directory(out.parent_path()))
             throw ClientError("Thu muc dich khong ton tai.");
 
-        const ApiClient api(link.server_url); // khong set_token
+        // Kiem tra quyen ghi TRUOC khi GET /s/{id}, vi server tinh mot luot khi tra blob.
+        if (!out.empty())
+            probe_output_writable(out);
+        else
+            probe_directory_writable(fs::u8path("."));
+
+        ApiClient api(link.server_url); // khong set_token
+        if (session != nullptr && !session->token.empty() &&
+            normalize_origin(session->server_url) == normalize_origin(link.server_url))
+        {
+            // Doi ten ham/field cho khop api_client.h va session_store.h cua nhom.
+            api.set_token(session->token);
+        }
         const ApiResponse res = api.request_ok("GET", "/s/" + link.share_id);
         auto header_value = [&res](const char *name) -> std::optional<std::string>
         {
