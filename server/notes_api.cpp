@@ -699,7 +699,6 @@ namespace server_api
                    {
                        const auto not_found = [&res]
                        {
-                           // Cung mot loi cho: sai id, het han, het luot, da huy.
                            send_error(res, 404, "share_unavailable",
                                       "Link khong ton tai hoac da het hieu luc.");
                        };

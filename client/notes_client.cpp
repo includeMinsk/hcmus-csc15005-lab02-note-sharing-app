@@ -68,22 +68,9 @@ namespace client
             return candidate;
         }
 
-        void probe_output_writable(const fs::path &out)
+        void probe_directory_writable(const fs::path &parent)
         {
-            if (out.empty())
-                throw ClientError("Duong dan dich rong.");
-
             std::error_code ec;
-            const fs::file_status status = fs::status(out, ec);
-            if (ec && ec != std::errc::no_such_file_or_directory)
-                throw ClientError("Khong kiem tra duoc duong dan dich: " + ec.message());
-            if (fs::is_directory(status))
-                throw ClientError("Duong dan dich la thu muc: hay chi dinh ten tep bang -o.");
-
-            fs::path parent = out.parent_path();
-            if (parent.empty())
-                parent = fs::u8path(".");
-
             const fs::file_status parent_status = fs::status(parent, ec);
             if (ec)
                 throw ClientError("Khong kiem tra duoc thu muc dich: " + ec.message());
@@ -101,6 +88,24 @@ namespace client
             fs::remove(probe, ec);
             if (ec)
                 throw ClientError("Khong the xoa tep kiem tra quyen ghi: " + ec.message());
+        }
+
+        void probe_output_writable(const fs::path &out)
+        {
+            if (out.empty())
+                throw ClientError("Duong dan dich rong.");
+
+            std::error_code ec;
+            const fs::file_status status = fs::status(out, ec);
+            if (ec && ec != std::errc::no_such_file_or_directory)
+                throw ClientError("Khong kiem tra duoc duong dan dich: " + ec.message());
+            if (fs::is_directory(status))
+                throw ClientError("Duong dan dich la thu muc: hay chi dinh ten tep bang -o.");
+
+            fs::path parent = out.parent_path();
+            if (parent.empty())
+                parent = fs::u8path(".");
+            probe_directory_writable(parent);
         }
 
     } // namespace
@@ -410,7 +415,7 @@ namespace client
         if (!out.empty())
             probe_output_writable(out);
         else
-            probe_output_writable(fs::u8path("."));
+            probe_directory_writable(fs::u8path("."));
 
         const ApiClient api(link.server_url); // khong set_token
         const ApiResponse res = api.request_ok("GET", "/s/" + link.share_id);

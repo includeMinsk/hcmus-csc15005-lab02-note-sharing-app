@@ -161,7 +161,7 @@ namespace
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
     }
-    
+
     TEST(NotesClient, C2OpenRejectsDirectoryBeforeRequest)
     {
         const auto dir = std::filesystem::temp_directory_path() /
@@ -174,6 +174,134 @@ namespace
         EXPECT_THROW(client::open_share(url, dir, true), client::ClientError);
         EXPECT_TRUE(std::filesystem::is_directory(dir));
 
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    TEST(NotesClient, C2OpenWithoutOutputUsesCurrentDirectory)
+    {
+        const std::string id = crypto::new_object_id();
+        const std::string share_id = crypto::new_object_id();
+        const crypto::SecureBytes nk = crypto::generate_note_key();
+        const std::string enc_name = client::encrypt_name(nk, id, "open-default.txt");
+        const crypto::Bytes ciphertext = crypto::encrypt_buffer(nk, crypto::Bytes{'o', 'k'});
+        const std::string blob(ciphertext.begin(), ciphertext.end());
+
+        httplib::Server server;
+        server.Get("/ready", [](const httplib::Request &, httplib::Response &res)
+                   { res.status = 204; });
+        server.Get("/s/" + share_id,
+                   [&id, &enc_name, &blob](const httplib::Request &, httplib::Response &res)
+                   {
+                       res.set_header("X-Note-Id", id);
+                       res.set_header("X-Enc-Name", enc_name);
+                       res.set_content(blob, "application/octet-stream");
+                   });
+
+        const int port = server.bind_to_any_port("127.0.0.1");
+        std::thread worker([&server]
+                           { server.listen_after_bind(); });
+        httplib::Client readiness("127.0.0.1", port);
+        bool ready = false;
+        for (int attempt = 0; attempt < 100 && !ready; ++attempt)
+        {
+            ready = readiness.Get("/ready") != nullptr;
+            if (!ready)
+                std::this_thread::yield();
+        }
+        ASSERT_TRUE(ready);
+
+        const auto dir = std::filesystem::temp_directory_path() /
+                         ("noteshare_c2_default_" + crypto::new_object_id());
+        std::filesystem::create_directory(dir);
+        const auto old_cwd = std::filesystem::current_path();
+        std::filesystem::current_path(dir);
+
+        const std::string url = "http://127.0.0.1:" + std::to_string(port) +
+                                "/s/" + share_id + "#" + crypto::base64url_encode(nk);
+        const auto saved = client::open_share(url, {}, false);
+        EXPECT_EQ(saved.filename(), "open-default.txt");
+        EXPECT_TRUE(std::filesystem::exists(saved));
+
+        std::filesystem::current_path(old_cwd);
+        server.stop();
+        worker.join();
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+
+    TEST(NotesClient, C2OpenWithoutOutputUsesOriginalName)
+    {
+        const std::string id = crypto::new_object_id();
+        const std::string share_id = crypto::new_object_id();
+        const crypto::SecureBytes nk = crypto::generate_note_key();
+        const std::string enc_name = client::encrypt_name(nk, id, "shared-original.txt");
+        const crypto::Bytes plaintext = crypto::Bytes{'b', 'y', '-', 'n', 'a', 'm', 'e'};
+        const crypto::Bytes ciphertext = crypto::encrypt_buffer(nk, plaintext);
+        const std::string blob(ciphertext.begin(), ciphertext.end());
+
+        httplib::Server server;
+        server.Get("/ready", [](const httplib::Request &, httplib::Response &res)
+                   { res.status = 204; });
+        server.Get("/s/" + share_id,
+                   [&id, &enc_name, &blob](const httplib::Request &, httplib::Response &res)
+                   {
+                       res.set_header("X-Note-Id", id);
+                       res.set_header("X-Enc-Name", enc_name);
+                       res.set_header("Cache-Control", "no-store");
+                       res.set_content(blob, "application/octet-stream");
+                   });
+
+        const int port = server.bind_to_any_port("127.0.0.1");
+        ASSERT_GT(port, 0);
+        std::thread worker([&server]
+                           { server.listen_after_bind(); });
+
+        httplib::Client readiness("127.0.0.1", port);
+        bool ready = false;
+        for (int attempt = 0; attempt < 100 && !ready; ++attempt)
+        {
+            ready = readiness.Get("/ready") != nullptr;
+            if (!ready)
+                std::this_thread::yield();
+        }
+        ASSERT_TRUE(ready);
+
+        const std::string base = "http://127.0.0.1:" + std::to_string(port);
+        const std::string url = base + "/s/" + share_id + "#" +
+                                crypto::base64url_encode(nk);
+
+        const auto dir = std::filesystem::temp_directory_path() /
+                         ("noteshare_c2_no_output_" + crypto::new_object_id());
+        std::filesystem::create_directories(dir);
+        const auto old_cwd = std::filesystem::current_path();
+        std::filesystem::current_path(dir);
+
+        std::filesystem::path saved;
+        try
+        {
+            saved = client::open_share(url, {}, false);
+        }
+        catch (...)
+        {
+            std::filesystem::current_path(old_cwd);
+            server.stop();
+            worker.join();
+            std::error_code cleanup_ec;
+            std::filesystem::remove_all(dir, cleanup_ec);
+            throw;
+        }
+
+        std::filesystem::current_path(old_cwd);
+        EXPECT_EQ(saved, std::filesystem::u8path("shared-original.txt"));
+
+        std::ifstream in(dir / "shared-original.txt", std::ios::binary);
+        const std::string opened((std::istreambuf_iterator<char>(in)),
+                                 std::istreambuf_iterator<char>());
+        EXPECT_EQ(opened, "by-name");
+
+        server.stop();
+        worker.join();
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
     }

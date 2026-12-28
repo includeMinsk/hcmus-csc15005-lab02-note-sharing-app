@@ -70,5 +70,3 @@ một lần và có giới hạn 51 MiB.
   `used_views < max_views`.
 - Response `GET /s/{share_id}` đưa `X-Note-Id` và `X-Enc-Name` trong header để client
   dùng NK trong fragment giải mã tên và blob. Header này không chứa khóa ghi chú.
-
-- Khi xóa ghi chú, các bản ghi share và E2E liên quan trong database cũng bị xóa
