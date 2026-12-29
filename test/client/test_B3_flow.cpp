@@ -148,6 +148,57 @@ namespace
             EXPECT_NE(entry.path().extension(), ".part");
     }
 
+    // Lay doan giua /s/ va # cua link.
+    std::string share_id_of(const std::string &link)
+    {
+        const auto begin = link.find("/s/") + 3;
+        return link.substr(begin, link.find('#') - begin);
+    }
+
+    TEST_F(NoteFlowTest, RequireAuthAndRevoke)
+    {
+        // Server rieng: xac thuc theo token, de phan biet co/khong dang nhap.
+        httplib::Server server;
+        server_api::register_note_routes(server, db_, [](const httplib::Request &req)
+                                         {
+            const std::string h = req.get_header_value("Authorization");
+            if (h == "Bearer owner")
+                return std::optional<std::string>(kUser);
+            if (h == "Bearer other")
+                return std::optional<std::string>("BBBBBBBBBBBBBBBBBBBBBA");
+            return std::optional<std::string>(); });
+        const int port = server.bind_to_any_port("127.0.0.1");
+        std::thread worker([&server]
+                           { server.listen_after_bind(); });
+        const std::string url = "http://127.0.0.1:" + std::to_string(port);
+        client::ApiClient owner(url), other(url);
+        owner.set_token("owner");
+        other.set_token("other");
+
+        const std::string id = client::upload_file(owner, uk_, write("r.txt", "noi dung"));
+        const std::string link = client::create_share(owner, uk_, id, 60, 1, true);
+
+        EXPECT_THROW(client::open_share(link, dir_ / "a", false), client::ApiError);
+        client::Session session;
+        session.server_url = "http://127.0.0.1:1"; // server khac: khong gui token
+        session.token = "other";
+        EXPECT_THROW(client::open_share(link, dir_ / "a", false, &session), client::ApiError);
+        session.server_url = url;
+        client::open_share(link, dir_ / "a", false, &session); // luot duy nhat chua bi mat
+        EXPECT_EQ(read_all(dir_ / "a"), "noi dung");
+
+        const std::string second = client::create_share(owner, uk_, id, 60, 0);
+        const std::string second_id = share_id_of(second);
+        EXPECT_THROW(client::revoke_share(other, second_id), client::ApiError);
+        client::open_share(second, dir_ / "b", false);
+        client::revoke_share(owner, second_id);
+        EXPECT_THROW(client::open_share(second, dir_ / "c", false), client::ApiError);
+        EXPECT_FALSE(fs::exists(dir_ / "c"));
+
+        server.stop();
+        worker.join();
+    }
+
     TEST(NoteFileName, RejectsPaths)
     {
         for (const char *bad : {"", "..", "../a", "a/b", "a\\b", "C:x", "a\nb"})

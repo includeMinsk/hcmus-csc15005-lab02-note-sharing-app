@@ -1,7 +1,9 @@
-// note_commands.cpp - Lenh list, delete (C1), upload, download (B3), share, open (C2).
+// note_commands.cpp - Lenh list, delete (C1), upload, download (B3), share, open (C2),
+// revoke, --require-auth (C3a).
 #include <ctime>
 #include <iostream>
 #include <memory>
+#include <optional>
 
 #include "auth_flow.h"
 #include "commands.h"
@@ -106,6 +108,7 @@ namespace client
         {
             std::string id;
             std::uint64_t expires = 3600, max_views = 0;
+            bool require_auth = false;
         };
         auto share_opts = std::make_shared<ShareOpts>();
         auto *share = app.add_subcommand("share", "Tao link chia se tam thoi");
@@ -116,24 +119,40 @@ namespace client
         share->add_option("--max-views", share_opts->max_views, "So luot mo (0 = khong gioi han)")
             ->capture_default_str()
             ->check(CLI::Range(0, 1000000));
+        share->add_flag("--require-auth", share_opts->require_auth, "Nguoi mo phai dang nhap");
         share->callback([share_opts]
                         {
     const Session s = current_session();
     const auto account = unlock(s);
     std::cout << create_share(make_api_client(s), account.uk, share_opts->id,
-                              share_opts->expires, share_opts->max_views)
+                              share_opts->expires, share_opts->max_views,
+                              share_opts->require_auth)
               << "\n"; });
 
         auto open_opts = std::make_shared<DownloadOpts>(); // id = URL
-        auto *open = app.add_subcommand("open", "Mo link chia se (khong can dang nhap)");
+        auto *open = app.add_subcommand("open", "Mo link chia se");
         open->add_option("url", open_opts->id, "Link chia se, dat trong ngoac kep")->required();
         open->add_option("-o,--output", open_opts->out, "Tep dich (mac dinh: ten goc)");
         open->add_flag("--force", open_opts->force, "Ghi de tep da co");
         open->callback([open_opts]
                        {
+    // Khong bat buoc dang nhap: chi dung phien neu co va con han.
+    std::optional<Session> session;
+    try {
+      session = current_session();
+    } catch (const ClientError&) {
+    }
     const auto path = open_share(open_opts->id, std::filesystem::u8path(open_opts->out),
-                                 open_opts->force);
+                                 open_opts->force, session ? &*session : nullptr);
     std::cout << "Da luu: " << path.u8string() << "\n"; });
+
+        auto share_id = std::make_shared<std::string>();
+        auto *revoke = app.add_subcommand("revoke", "Huy link chia se");
+        revoke->add_option("share_id", *share_id, "Phan giua /s/ va # trong link")->required();
+        revoke->callback([share_id]
+                         {
+    revoke_share(session_api(), *share_id);
+    std::cout << "Da huy link " << *share_id << "\n"; });
 
         auto id = std::make_shared<std::string>();
         auto *del = app.add_subcommand("delete", "Xoa ghi chu");

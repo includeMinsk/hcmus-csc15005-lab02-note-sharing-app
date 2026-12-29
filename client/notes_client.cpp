@@ -108,6 +108,14 @@ namespace client
             probe_directory_writable(parent);
         }
 
+        std::string normalize_origin(std::string url)
+        {
+            while (!url.empty() && url.back() == '/')
+                url.pop_back();
+            std::transform(url.begin(), url.end(), url.begin(), [](unsigned char c)
+                           { return static_cast<char>(std::tolower(c)); });
+            return url;
+        }
     } // namespace
 
     void upload_note(const ApiClient &api, const std::string &id, const std::string &enc_name,
@@ -312,7 +320,7 @@ namespace client
         }
 
         probe_output_writable(out);
-
+        
         fs::path temp = out;
         temp += "." + crypto::base64url_encode(crypto::random_bytes(6)) + ".part";
         try
@@ -384,7 +392,7 @@ namespace client
     }
 
     std::string create_share(const ApiClient &api, crypto::ByteView uk, const std::string &note_id,
-                             std::uint64_t expires_in, std::uint64_t max_views)
+                             std::uint64_t expires_in, std::uint64_t max_views, bool require_auth)
     {
         const NoteInfo note = get_note(api, note_id);
         if (note.id != note_id)
@@ -392,7 +400,7 @@ namespace client
         const crypto::SecureBytes nk = note_key_of(uk, note);
 
         const json res = api.post_json(note_path(note_id) + "/shares",
-                                       {{"expires_in", expires_in}, {"max_views", max_views}});
+                                       {{"expires_in", expires_in}, {"max_views", max_views}, {"require_auth", require_auth}});
         const auto it = res.find("share_id");
         if (it == res.end() || !it->is_string() ||
             !crypto::is_valid_object_id(it->get<std::string>()))
@@ -402,7 +410,14 @@ namespace client
                crypto::base64url_encode(nk);
     }
 
-    fs::path open_share(const std::string &url, fs::path out, bool overwrite)
+    void revoke_share(const ApiClient &api, const std::string &share_id)
+    {
+        if (!crypto::is_valid_object_id(share_id))
+            throw ClientError("share_id khong hop le.");
+        api.request_ok("DELETE", "/api/shares/" + share_id);
+    }
+    
+    fs::path open_share(const std::string &url, fs::path out, bool overwrite, const Session *session)
     {
         const ShareLink link = parse_share_url(url);
         // Kiem tra tep dich TRUOC khi goi server, vi moi lan GET ton mot luot xem.
@@ -417,7 +432,12 @@ namespace client
         else
             probe_directory_writable(fs::u8path("."));
 
-        const ApiClient api(link.server_url); // khong set_token
+        ApiClient api(link.server_url); // chi gan token khi trung server da dang nhap
+        if (session != nullptr && !session->token.empty() &&
+            normalize_origin(session->server_url) == normalize_origin(link.server_url))
+        {
+            api.set_token(session->token);
+        }
         const ApiResponse res = api.request_ok("GET", "/s/" + link.share_id);
         auto header_value = [&res](const char *name) -> std::optional<std::string>
         {

@@ -165,6 +165,7 @@ namespace server_api
             std::string note_id;
             std::string enc_name;
             std::int64_t size_bytes = 0;
+            bool require_auth = false;
         };
 
         enum class ConsumeShareStatus
@@ -209,8 +210,6 @@ namespace server_api
                 return {ConsumeShareStatus::kNotFound, {}};
             if (expires_at <= now || (max_views > 0 && used_views >= max_views))
                 return {ConsumeShareStatus::kGone, {}};
-            if (require_auth != 0)
-                return {ConsumeShareStatus::kNotFound, {}};
 
             const auto *note_value = sqlite3_column_text(select.get(), 0);
             const auto *name_value = sqlite3_column_text(select.get(), 6);
@@ -218,6 +217,7 @@ namespace server_api
                 note_value ? std::string(reinterpret_cast<const char *>(note_value)) : std::string{},
                 name_value ? std::string(reinterpret_cast<const char *>(name_value)) : std::string{},
                 sqlite3_column_int64(select.get(), 7)};
+            note.require_auth = require_auth != 0;
             return {ConsumeShareStatus::kOk, std::move(note)};
         }
 
@@ -228,7 +228,7 @@ namespace server_api
             Statement update(
                 db,
                 "UPDATE shares SET used_views = used_views + 1 "
-                "WHERE id = ?1 AND revoked = 0 AND require_auth = 0 "
+                "WHERE id = ?1 AND revoked = 0 "
                 "AND expires_at > ?2 AND (max_views = 0 OR used_views < max_views);");
             if (!update || !bind_text(update.get(), 1, share_id) ||
                 sqlite3_bind_int64(update.get(), 2, now) != SQLITE_OK)
@@ -243,7 +243,7 @@ namespace server_api
             // UPDATE không đổi dòng: phân loại lại share để trả 404/410/500 đúng.
             Statement select(
                 db,
-                "SELECT expires_at, max_views, used_views, require_auth, revoked "
+                "SELECT expires_at, max_views, used_views, revoked "
                 "FROM shares WHERE id = ?1;");
             if (!select || !bind_text(select.get(), 1, share_id))
                 return {ConsumeShareStatus::kDbError, {}};
@@ -257,10 +257,9 @@ namespace server_api
             const std::int64_t expires_at = sqlite3_column_int64(select.get(), 0);
             const std::int64_t max_views = sqlite3_column_int64(select.get(), 1);
             const std::int64_t used_views = sqlite3_column_int64(select.get(), 2);
-            const int require_auth = sqlite3_column_int(select.get(), 3);
-            const int revoked = sqlite3_column_int(select.get(), 4);
+            const int revoked = sqlite3_column_int(select.get(), 3);
 
-            if (revoked != 0 || require_auth != 0)
+            if (revoked != 0)
                 return {ConsumeShareStatus::kNotFound, {}};
             if (expires_at <= now || (max_views > 0 && used_views >= max_views))
                 return {ConsumeShareStatus::kGone, {}};
@@ -641,20 +640,26 @@ namespace server_api
                             send_error(res, 400, "invalid_id", "note_id khong dung dinh dang.");
                             return;
                         }
+                        if (!has_json_content_type(req))
+                        {
+                            send_error(res, 415, "unsupported_media_type",
+                                       "Yeu cau phai co Content-Type application/json.");
+                            return;
+                        }
                         const json body = json::parse(req.body, nullptr, false);
                         if (!body.is_object() || !body.contains("expires_in") ||
                             !body["expires_in"].is_number_unsigned() ||
                             (body.contains("max_views") &&
                              !body["max_views"].is_number_unsigned()) ||
-                            body.contains("require_auth"))
+                            (body.contains("require_auth") && !body["require_auth"].is_boolean()))
                         {
-                            // require_auth se lam o C3a; tu choi de khong tao link kem an toan hon yeu cau.
                             send_error(res, 400, "invalid_request",
-                                       "Can expires_in (giay) va max_views (tuy chon).");
+                                       "Can expires_in (giay); max_views, require_auth la tuy chon.");
                             return;
                         }
                         const auto expires_in = body["expires_in"].get<std::uint64_t>();
                         const auto max_views = body.value("max_views", std::uint64_t{0});
+                        const bool require_auth = body.value("require_auth", false);
                         if (expires_in == 0 ||
                             expires_in > static_cast<std::uint64_t>(kMaxShareSeconds) ||
                             max_views > 1000000)
@@ -673,13 +678,14 @@ namespace server_api
                                                       {
       if (!find_note(conn, note_id, *owner_id, true)) return 404;
       Statement stmt(conn,
-                     "INSERT INTO shares(id, note_id, expires_at, max_views, created_at) "
-                     "VALUES(?1, ?2, ?3, ?4, ?5);");
+                     "INSERT INTO shares(id, note_id, expires_at, max_views, created_at, require_auth) "
+                     "VALUES(?1, ?2, ?3, ?4, ?5, ?6);");
       if (!stmt || !bind_text(stmt.get(), 1, share_id) ||
           !bind_text(stmt.get(), 2, note_id) ||
           sqlite3_bind_int64(stmt.get(), 3, expires_at) != SQLITE_OK ||
           sqlite3_bind_int64(stmt.get(), 4, static_cast<sqlite3_int64>(max_views)) != SQLITE_OK ||
           sqlite3_bind_int64(stmt.get(), 5, now) != SQLITE_OK ||
+          sqlite3_bind_int(stmt.get(), 6, require_auth ? 1 : 0) != SQLITE_OK ||
           sqlite3_step(stmt.get()) != SQLITE_DONE) {
         return 500;
       }
@@ -694,8 +700,8 @@ namespace server_api
                     });
 
         server.Get(R"(/s/([^/]+))",
-                   [&db, max_blob_bytes](const httplib::Request &req,
-                                         httplib::Response &res)
+                   [&db, authenticator, max_blob_bytes](const httplib::Request &req,
+                                                        httplib::Response &res)
                    {
                        const auto not_found = [&res]
                        {
@@ -731,6 +737,12 @@ namespace server_api
                        }
 
                        const auto &note = prepared.note;
+                       // C3a: kiem tra JWT TRUOC khi doc blob va tru luot.
+                       if (note.require_auth && !authenticate(req, res, authenticator))
+                       {
+                           send_error(res, 401, "unauthorized", "Link nay yeu cau dang nhap.");
+                           return;
+                       }
                        const auto path = db.blob_path_for(note.note_id);
                        std::error_code ec;
                        const auto file_size =
@@ -779,6 +791,40 @@ namespace server_api
                        res.set_header("Cache-Control", "no-store");
                        res.set_content(std::move(bytes), "application/octet-stream");
                    });
+
+        // C3a: chu ghi chu huy link. Nguoi khac nhan 404 nhu link khong ton tai.
+        server.Delete(R"(/api/shares/([^/]+))",
+                      [&db, authenticator](const httplib::Request &req,
+                                           httplib::Response &res)
+                      {
+                          const auto owner_id = authenticate(req, res, authenticator);
+                          if (!owner_id)
+                              return;
+                          const std::string share_id = req.matches[1].str();
+                          if (!server_util::is_valid_canonical_id(share_id))
+                          {
+                              send_error(res, 400, "invalid_id", "share_id khong dung dinh dang.");
+                              return;
+                          }
+                          const int status = db.with_db([&](sqlite3 *conn)
+                                                        {
+      Statement stmt(conn,
+                     "UPDATE shares SET revoked = 1 WHERE id = ?1 "
+                     "AND note_id IN (SELECT id FROM notes WHERE owner_id = ?2);");
+      if (!stmt || !bind_text(stmt.get(), 1, share_id) ||
+          !bind_text(stmt.get(), 2, *owner_id) ||
+          sqlite3_step(stmt.get()) != SQLITE_DONE) {
+        return 500;
+      }
+      return sqlite3_changes(conn) == 1 ? 204 : 404; });
+
+                          if (status == 204)
+                              res.status = 204;
+                          else if (status == 404)
+                              send_error(res, 404, "not_found", "Khong tim thay link chia se.");
+                          else
+                              send_error(res, 500, "database_error", "Khong huy duoc link chia se.");
+                      });
     }
 
 } // namespace server_api
