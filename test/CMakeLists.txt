@@ -10,6 +10,7 @@ add_executable(lab02_tests
   server/test_auth_http.cpp
   server/test_C1_API.cpp
   server/test_D2.cpp
+  server/test_C3b.cpp
   client/test_A3_session.cpp
   client/test_A3_flow.cpp
   client/test_C1_CLI.cpp

@@ -1,6 +1,8 @@
 #include <httplib.h>
 #include <sqlite3.h>
 
+#include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <iostream>
@@ -9,6 +11,7 @@
 #include <string>
 
 #include "auth.h"
+#include "cleanup.h"
 #include "crypto/toolchain.h"
 #include "db.h"
 #include "e2e_api.h"
@@ -42,6 +45,26 @@ namespace
     {
       return false;
     }
+  }
+
+  // Doc bien moi truong tinh bang giay; khong dat thi dung gia tri mac dinh.
+  bool read_seconds(const char *name, std::int64_t fallback, std::int64_t min,
+                    std::int64_t max, std::int64_t &out)
+  {
+    const std::string raw = env_or(name, std::to_string(fallback).c_str());
+    try
+    {
+      std::size_t idx = 0;
+      out = std::stoll(raw, &idx);
+      if (idx == raw.size() && out >= min && out <= max)
+        return true;
+    }
+    catch (const std::exception &)
+    {
+    }
+    std::cerr << name << " khong hop le: " << raw << " (phai la so giay trong khoang "
+              << min << ".." << max << ")\n";
+    return false;
   }
 
   void send_json(httplib::Response &res, int status, const json &body)
@@ -78,6 +101,17 @@ int main()
   {
     std::cerr << "Can dat bien moi truong SERVER_PEPPER va JWT_SECRET "
                  "(moi bien >= 32 byte).\n";
+    return 1;
+  }
+
+  // C3b: chu ky don va thoi gian giu link sau khi het han.
+  std::int64_t cleanup_interval = 0;
+  std::int64_t cleanup_grace = 0;
+  if (!read_seconds("CLEANUP_INTERVAL_SEC", server_cleanup::kDefaultIntervalSeconds,
+                    1, 86400, cleanup_interval) ||
+      !read_seconds("CLEANUP_GRACE_SEC", server_cleanup::kDefaultGraceSeconds,
+                    0, 30LL * 86400, cleanup_grace))
+  {
     return 1;
   }
 
@@ -137,6 +171,11 @@ int main()
             << " | db=" << db_path << " | blobs=" << blob_dir
             << " | sqlite " << sqlite3_libversion() << " | "
             << crypto::openssl_version() << "\n";
+
+  // C3b: khai bao sau db nen luong nen dung truoc khi db dong.
+  server_cleanup::ExpirationCleaner cleaner(
+      db, std::chrono::seconds(cleanup_interval), cleanup_grace);
+  cleaner.start();
 
   if (!svr.listen(host, port))
   {
