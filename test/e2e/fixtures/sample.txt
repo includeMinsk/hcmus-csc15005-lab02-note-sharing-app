@@ -1,0 +1,3 @@
+Ghi chú mẫu cho kiểm thử đầu-cuối.
+Dòng thứ hai có dấu: ă â đ ê ô ơ ư.
+Dòng cuối không xuống dòng.
