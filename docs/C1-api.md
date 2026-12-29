@@ -74,7 +74,7 @@ không được gửi lên server. `X-Note-Id` và `X-Enc-Name` không chứa kh
 | Mã | Ý nghĩa |
 | --- | --- |
 | `401` | Link yêu cầu đăng nhập nhưng thiếu token hợp lệ |
-| `404` | Không tồn tại, đã hủy, ID sai định dạng hoặc thiếu blob |
+| `404` | Không tồn tại, đã hủy, đã bị dọn sau khi hết hạn (C3b), ID sai định dạng hoặc thiếu blob |
 | `410` | Hết hạn hoặc hết `max_views` |
 | `500` | Lỗi database hoặc đọc blob |
 

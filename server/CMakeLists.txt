@@ -4,6 +4,7 @@ add_library(server_core STATIC
   auth.cpp
   e2e_api.cpp
   notes_api.cpp
+  cleanup.cpp
 )
 
 target_include_directories(server_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
