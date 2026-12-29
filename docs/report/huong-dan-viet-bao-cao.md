@@ -1,6 +1,6 @@
 # Hướng dẫn viết báo cáo Lab02 — Phân công theo thành viên
 
-Tài liệu này tổng hợp yêu cầu từ đề bài PDF (`Lab02`), đối chiếu với trạng thái hiện tại của repo (tính đến commit `626cad6`, ngày 28/12/2026), và liệt kê cụ thể **mỗi thành viên cần viết những gì** để TV4 ghép thành một file PDF thống nhất.
+Tài liệu này tổng hợp yêu cầu từ đề bài PDF (`Lab02`), đối chiếu với trạng thái hiện tại của repo (tính đến commit `46b7c66`, ngày 29/12/2026), và liệt kê cụ thể **mỗi thành viên cần viết những gì** để TV4 ghép thành một file PDF thống nhất.
 
 > **Hạn chót nội bộ (theo `docs/phan-cong-lab02.md`)**
 > - Mỗi thành viên gửi phần báo cáo của mình (kèm hình/sơ đồ gốc) cho **TV4** để ghép, hạn gốc **28/12** — cần hoàn tất càng sớm càng tốt trước khi đóng gói ngày **30/12** (nộp **31/12**).
@@ -11,7 +11,7 @@ Tài liệu này tổng hợp yêu cầu từ đề bài PDF (`Lab02`), đối c
 ## 0. Quy định chung bắt buộc cho CẢ 4 NGƯỜI
 
 1. **TUYỆT ĐỐI KHÔNG chèn mã nguồn** vào báo cáo (PDF mục 2.2 cấm rõ). Chỉ dùng văn xuôi, bảng, công thức ký hiệu, sơ đồ kiến trúc và sơ đồ luồng.
-2. **Đúng sự thật với mã nguồn nộp kèm**: chỉ ghi một chức năng là *"đã triển khai"* khi code đã merge vào `main` và pass test. Phần nào chưa kịp merge (xem Mục 6) phải chuyển sang mục **Giới hạn / Cải tiến tương lai**.
+2. **Đúng sự thật với mã nguồn nộp kèm**: chỉ ghi một chức năng là *"đã triển khai"* khi code đã merge vào `main` và pass test. Tại commit `46b7c66`, toàn bộ `C3a`, `C3b`, `T` đã merge. Phần nào chưa làm phải chuyển sang mục **Giới hạn / Cải tiến tương lai**.
 3. **Thư viện & công cụ** (PDF mục 1.3 & 2.2): mỗi người chịu trách nhiệm giải thích **vì sao thư viện mình dùng đạt chuẩn**, được khuyến khích trong thực tế, và **cấu hình/cách dùng đúng** để tránh lỗ hổng.
 4. **Con số thực tiễn** (PDF mục 2.2 — Chi tiết cài đặt): nếu có tối ưu hoặc kỹ thuật đặc biệt, nêu **lý do** và **kết quả** (dung lượng tăng thêm, RAM tiết kiệm được, số lần gọi mạng/upload giảm được, % nhanh/nhẹ hơn nếu có đo thực tế).
 5. **Quy ước thuật ngữ thống nhất**:
@@ -48,14 +48,14 @@ Theo mục 2.2 PDF, báo cáo PDF cuối cùng gồm 6 chương chính:
      - CMake `4.5.2`, vcpkg baseline `27c5bb0a5135fc82649f2634cf0488342fd3b058`
      - Thư viện: `OpenSSL 3.5.10`, `cpp-httplib 0.71.0` (kèm `brotli 1.2.1`), `SQLite3 3.55.0`, `jwt-cpp 0.7.3`, `CLI11 2.7.2`, `nlohmann-json 3.12.0`, `GoogleTest 1.18.0`
      - Đánh giá tính đạt chuẩn & lý do chọn cho **phần của TV1**: `cpp-httplib`, `SQLite3` (prepared statements, foreign keys, WAL), `jwt-cpp` (HS256, `exp`/`iat`/`jti`/`sub`), `nlohmann-json`, `OpenSSL >= 3.2` (hỗ trợ Argon2id).
-   - **Kiến trúc server & tách module**: `server/main.cpp`, `db`, `auth`, `notes_api`, `e2e_api`, `validation`; quản lý cấu hình & bí mật qua biến môi trường (`SERVER_PEPPER`, `JWT_SECRET` ≥ 32 byte — không hardcode, server từ chối khởi động nếu thiếu/ngắn).
+   - **Kiến trúc server & tách module**: `server/main.cpp`, `db`, `auth`, `notes_api`, `e2e_api`, `cleanup`, `validation`; quản lý cấu hình & bí mật qua biến môi trường (`SERVER_PEPPER`, `JWT_SECRET` ≥ 32 byte — không hardcode, server từ chối khởi động nếu thiếu/ngắn).
    - **Lược đồ cơ sở dữ liệu** (`server/db.cpp`): 4 bảng `users`, `notes`, `shares`, `e2e_msgs`, khóa chính `TEXT` 22 ký tự, `PRAGMA foreign_keys = ON` (`ON DELETE CASCADE`), lưu blob nhị phân thành file trên đĩa thay vì nhét vào SQLite. Nêu rõ cột tham số KDF (`kdf_*`, `server_kdf_*`) được lưu theo từng user để nâng cấp tham số về sau.
    - **Cơ chế xác thực người dùng (`A2`)**:
      - Mô tả 3 endpoint: `GET /api/auth/salt`, `POST /api/auth/register`, `POST /api/auth/login` (dẫn chiếu `docs/A2-auth-api.md`).
      - Server coi `auth_key` như mật khẩu: băm lại bằng **Argon2id** (`19 MiB`, `t=2`, `p=1`) với `server_salt` ngẫu nhiên riêng từng user + `SERVER_PEPPER` (từ biến môi trường).
      - Cơ chế **salt giả ổn định** cho username không tồn tại: `HKDF-SHA256(ikm = pepper, salt = rỗng, info = "NoteShare/fake-salt/v1\0" || username, 16 byte)`.
      - Thiết kế **JWT HS256**: hiệu lực 1 giờ, payload gồm `sub` (`user_id`), `iat`, `exp`, `jti`, gửi qua header `Authorization: Bearer <token>`.
-     - Middleware `authenticate_request(req, required)` có **2 chế độ**: bắt buộc (`required = true`) và tùy chọn (`required = false` — chuẩn bị cho route `/s/{share_id}`).
+     - Middleware `authenticate_request(req, required)` có **2 chế độ**: bắt buộc (`required = true`) và tùy chọn (`required = false`; hiện mọi route đều dùng chế độ bắt buộc, riêng `/s/{share_id}` chỉ gọi xác thực khi link có `require_auth`).
      - Quy tắc mã lỗi HTTP chuẩn (`400`, `401`, `409`, `500`) và định dạng JSON lỗi thống nhất.
 
 2. **Chi tiết cài đặt & tối ưu (Chương 3)**
@@ -123,7 +123,7 @@ Theo mục 2.2 PDF, báo cáo PDF cuối cùng gồm 6 chương chính:
 
 3. **Thách thức và giải pháp (Chương 4)**
    - **C++17 chưa có `std::span`** → xây dựng `ByteView` nhẹ, không sở hữu vùng nhớ, thống nhất giao diện cho toàn bộ thư viện `crypto`.
-   - **Ngăn tái sử dụng nonce và tấn công cắt/đảo khối trong AES-GCM** → thiết kế `nonce_prefix + counter` kết hợp AAD gồm `header`, `index` và `last_flag`, đọc trước (lookahead) 1 khối để phát hiện khối cuối trong `decrypt_stream`.
+   - **Ngăn tái sử dụng nonce và tấn công cắt/đảo khối trong AES-GCM** → thiết kế `nonce_prefix + counter` kết hợp AAD gồm `header`, `index` và `last_flag`, xem trước 1 byte (`peek`) để phát hiện khối cuối trong `encrypt_stream`/`decrypt_stream`.
    - **Các góp ý bảo mật từ đợt review `A0–B1`** (xem `docs/check A0 - B1.md`): xóa bộ đệm `out` khi `AuthFailed`; kiểm tra `public_key.size() == 32` trong `fingerprint`; phân biệt `in.bad()` (lỗi đọc đĩa) với EOF trong `chunked`; kiểm tra trần `INT_MAX` trước khi ép kiểu cho `RAND_bytes`.
    - **Lỗi ID bắt đầu bằng dấu `-` trên CLI11** (`fix-object-id-leading-dash`) → sửa sinh ID mới và giữ tương thích ngược với ID cũ (thêm `--` trước ID).
    - **Lưu ý chưa chuẩn hóa Unicode mật khẩu** (NFC/NFKC) giữa các hệ điều hành → ghi nhận rõ giới hạn và test mô tả.
@@ -146,7 +146,7 @@ Theo mục 2.2 PDF, báo cáo PDF cuối cùng gồm 6 chương chính:
 
 ---
 
-## 4. TV3 — Ghi chú, Mã hóa tệp phía client & URL chia sẻ tạm thời (`C1`, `B3`, `C2`, `C3a*`)
+## 4. TV3 — Ghi chú, Mã hóa tệp phía client & URL chia sẻ tạm thời (`C1`, `B3`, `C2`, `C3a`)
 
 ### Nội dung cần viết
 
@@ -160,13 +160,13 @@ Theo mục 2.2 PDF, báo cáo PDF cuối cùng gồm 6 chương chính:
      - Upload: hỏi mật khẩu → mở `UK` → sinh `note_id` + `NK` ngẫu nhiên → mã hóa tên file gốc (`seal` bằng `NK` với AAD) → bọc `NK` bằng `UK` → `POST /api/notes` → mã hóa nội dung file bằng `encrypt_stream` (chunk 64 KiB) → `PUT /api/notes/{id}/blob`.
      - Download: lấy metadata + blob → mở `NK` bằng `UK` → giải mã tên file + nội dung bằng `decrypt_stream` ra **file tạm** → chỉ đổi tên sang file đích sau khi xác thực xong toàn bộ khối.
      - Kiểm soát an toàn tên file đích: từ chối đường dẫn (path traversal) và ký tự điều khiển trong tên file giải mã; `--force` cũng không ghi đè thư mục.
-   - **Lệnh CLI quản lý ghi chú (`C1`, `B3`, `C2`)**: `list`, `upload`, `download`, `delete`, `share`, `open` (`docs/A3-cli.md`, `client/note_commands.cpp`).
+   - **Lệnh CLI quản lý ghi chú (`C1`, `B3`, `C2`, `C3a`)**: `list`, `upload`, `download`, `delete`, `share`, `open`, `revoke` (`docs/A3-cli.md`, `client/note_commands.cpp`).
    - **Chia sẻ qua URL tạm thời (`C2`)** (từ `docs/C1-api.md` & `docs/A3-cli.md`):
      - API `POST /api/notes/{id}/shares` (yêu cầu JWT & chủ sở hữu, `expires_in` từ `1 giây` đến `30 ngày`, `max_views = 0` nghĩa không giới hạn; server sinh `share_id` 128 bit).
      - API `GET /s/{share_id}` trả blob kèm header `X-Note-Id`, `X-Enc-Name` (**không chứa khóa**).
      - Cấu trúc URL: `http://host:port/s/{share_id}#{nk_base64url}` — phần fragment sau dấu `#` **không bao giờ được gửi lên server** (giữ tính bí mật trước server không đáng tin).
-     - Quy tắc mã lỗi: `404` khi share không tồn tại/đã hủy/blob lỗi; `410` khi hết hạn hoặc hết lượt xem.
-   - **(*) Trạng thái `C3a` cần cập nhật đúng thực tế**: tại commit `626cad6`, **`revoke` (hủy chia sẻ)** và cờ **`--require-auth`** **chưa được hoàn tất** (server hiện từ chối tạo share có `require_auth` để tránh tạo link kém an toàn hơn yêu cầu). **Nếu TV3 kịp merge trước ngày đóng gói**, bổ sung thiết kế route hủy share, middleware JWT chế độ tùy chọn (`required = false` đã có sẵn trong `server/auth.h`) và lệnh CLI tương ứng; **nếu chưa kịp**, chuyển sang Chương 6 (giới hạn / cải tiến tương lai).
+     - Quy tắc mã lỗi: `404` khi share không tồn tại/đã hủy/đã bị `C3b` dọn/thiếu blob; `410` khi hết hạn hoặc hết lượt xem; `401` khi link yêu cầu đăng nhập nhưng thiếu token hợp lệ; `415` khi tạo share với `Content-Type` không phải JSON.
+   - **Hủy link và yêu cầu đăng nhập (`C3a`, đã merge)**: `DELETE /api/shares/{share_id}` (cần JWT, chỉ chủ ghi chú; hủy lại link đã hủy vẫn trả `204`, người khác nhận `404`) và lệnh `revoke <share_id>`; cờ `--require-auth` khi tạo link (tài khoản nào đã đăng nhập và có link đều mở được). Link đã hủy/hết hạn/hết lượt được báo `404`/`410` trước khi xét đăng nhập; lần bị chặn `401` không mất lượt. Lệnh `open` chỉ gửi token khi địa chỉ server trong link trùng địa chỉ đã đăng nhập.
 
 2. **Chi tiết cài đặt & tối ưu (Chương 3)**
    - **Giao thức tạo ghi chú 2 pha** (`pending_blob` với `size_bytes = -1`): tách metadata JSON khỏi blob nhị phân; ghi chú đang chờ không xuất hiện ở `list`/`get`/`download`; nếu `PUT` blob lỗi, client tự gọi xóa bản ghi pending để tránh rác (không dùng lại `note_id`).
@@ -181,20 +181,20 @@ Theo mục 2.2 PDF, báo cáo PDF cuối cùng gồm 6 chương chính:
    - **An toàn đường dẫn khi mở link hoặc tải file không chỉ định `-o`** (tên file có thể chứa `../`, trỏ vào thư mục, hoặc ghi đè file đang có) → kiểm tra path, từ chối thư mục kể cả với `--force`.
    - **Xử lý `ID` bắt đầu bằng `-`** trong CLI (tài liệu hướng dẫn `--` trong `docs/A3-cli.md`).
 
-4. **Kiểm thử (Chương 5)** — phụ trách **16 test case** hiện có (cộng thêm test `C3a` nếu merge kịp):
-   - `test/server/test_C1_API.cpp` (**5 case**): CRUD theo chủ sở hữu, từ chối request lỗi/trùng/chưa đăng nhập, giới hạn blob & chỉ upload 1 lần, vòng đời share `C2` & giới hạn `max_views`, blob thiếu không trừ lượt.
-   - `test/client/test_B3_flow.cpp` (**4 case**): round-trip & server không thấy plaintext, sai khóa/sửa dữ liệu/ghi đè, `--force` không ghi đè thư mục, từ chối tên file chứa đường dẫn.
+4. **Kiểm thử (Chương 5)** — phụ trách **18 test case** hiện có (đã gồm test `C3a`):
+   - `test/server/test_C1_API.cpp` (**6 case**): CRUD theo chủ sở hữu, từ chối request lỗi/trùng/chưa đăng nhập, giới hạn blob & chỉ upload 1 lần, vòng đời share `C2` & giới hạn `max_views`, blob thiếu không trừ lượt, tạo share sai `Content-Type` trả `415`.
+   - `test/client/test_B3_flow.cpp` (**5 case**): round-trip & server không thấy plaintext, sai khóa/sửa dữ liệu/ghi đè, `--force` không ghi đè thư mục, link `--require-auth` & `revoke` (`C3a`), từ chối tên file chứa đường dẫn.
    - `test/client/test_C1_CLI.cpp` (**7 case**): xóa bản ghi pending khi `PUT` bị từ chối, chặn ID sai trước khi gửi, từ chối URL share hỏng, tạo URL & mở share giải mã đúng, từ chối thư mục trước khi gọi mạng, mở link không `-o` dùng thư mục hiện tại & khôi phục tên gốc.
 
 5. **Sơ đồ TV3 cần vẽ**
    - **Sequence diagram: Upload & Download ghi chú** (2 pha `POST /api/notes` → `PUT /blob`, client mã hóa stream & giải mã qua file tạm).
    - **Sequence diagram: Tạo & Mở URL chia sẻ tạm thời** (nhấn mạnh `#nk` chỉ nằm ở client, server chỉ nhận `GET /s/{share_id}`, bước kiểm tra + đọc blob + `UPDATE` nguyên tử `used_views`).
 
-6. **Góp ý cho Chương 6**: hoàn thiện/mở rộng `revoke` & `--require-auth` (nếu chưa kịp merge), chia sẻ cho danh sách người dùng cụ thể, phân trang `list`, hỗ trợ resumable upload cho file rất lớn.
+6. **Góp ý cho Chương 6**: chia sẻ cho danh sách người dùng cụ thể, phân trang `list`, hỗ trợ resumable upload cho file rất lớn.
 
 ---
 
-## 5. TV4 — Mã hóa đầu-cuối, Tích hợp, Kiểm thử tổng & Ghép báo cáo (`D1`, `D2`, `C3b*`, `T`, `R`)
+## 5. TV4 — Mã hóa đầu-cuối, Tích hợp, Kiểm thử tổng & Ghép báo cáo (`D1`, `D2`, `C3b`, `T`, `R`)
 
 ### Nội dung cần viết
 
@@ -202,9 +202,9 @@ Theo mục 2.2 PDF, báo cáo PDF cuối cùng gồm 6 chương chính:
    - Mục tiêu bài toán và **mô hình đe dọa** (từ `docs/G0-thiet-ke.md`).
    - **Hướng dẫn cài đặt, build và chạy chương trình** từ bản clone/ZIP sạch (CMake preset, `vcpkg`, thiết lập biến môi trường, chạy `server` và các lệnh `client`).
    - Bảng tổng hợp toàn bộ chức năng cơ bản (đối chiếu 1–1 với mục 1.1 PDF) và tính năng nâng cao.
-   - Lưu ý **cập nhật `README.md`** trong `project_02_source` (hiện chỉ có chữ `test`) để người chấm chạy được ngay.
+   - Lưu ý kiểm tra lại **`README.md`** trong `project_02_source` (đã có hướng dẫn build/chạy) để người chấm chạy được ngay.
 
-2. **Thiết kế & kiến trúc (`D1`, `D2`, `C3b*`) (Chương 2)**
+2. **Thiết kế & kiến trúc (`D1`, `D2`, `C3b`) (Chương 2)**
    - **Giao thức mã hóa đầu-cuối `D1`** (`crypto/include/crypto/e2e.h`, `docs/G0-chot-quyet-dinh-v2.md`):
      - Ephemeral-Static `X25519` (RFC 7748) + `HKDF-SHA256` (RFC 5869) + `KeyWrap`:
        - Người gửi sinh cặp khóa tạm mới `(eph_sk, eph_pk)` cho **mỗi lần gửi** (mỗi gói một khóa phiên duy nhất).
@@ -219,7 +219,7 @@ Theo mục 2.2 PDF, báo cáo PDF cuối cùng gồm 6 chương chính:
      - Quy tắc phân quyền: người khác truy cập thư trả `404` (không trả `403`); tách riêng khỏi kiểm tra chủ sở hữu của `C1`; xóa ghi chú qua `C1` tự xóa `e2e_msgs` qua `ON DELETE CASCADE`.
      - 5 lệnh CLI: `fingerprint`, `fingerprint <tên>`, `send`, `inbox [--ids-only]`, `receive`.
      - **Cơ chế tin khóa công khai & chống MITM** (`known_keys.json`, mô hình TOFU + pinning + đối chiếu ngoài băng): xử lý 3 trường hợp (`--fingerprint` khớp; đã xác nhận trước đó — khóa đổi thì **dừng cứng**, không cho gõ `y`; lần đầu — bắt buộc hỏi xác nhận, từ chối nếu stdin không phải terminal).
-   - **(*) Trạng thái `C3b` cần cập nhật đúng thực tế**: tại commit `626cad6`, **chưa có luồng tự động xóa dữ liệu hết hạn**. Nếu kịp merge trước khi nộp thì bổ sung thiết kế chu kỳ quét, điều kiện xóa và test; nếu chưa kịp thì chuyển sang Chương 6.
+   - **Tự xóa dữ liệu hết hạn (`C3b`, đã merge)** (`docs/C3b-cleanup.md`): luồng nền dọn một lần khi server khởi động rồi lặp lại theo chu kỳ, xóa khỏi bảng `shares` các link có `expires_at + CLEANUP_GRACE_SEC <= hiện tại`. Cấu hình: `CLEANUP_INTERVAL_SEC` (mặc định 60 giây), `CLEANUP_GRACE_SEC` (mặc định 24 giờ). Không xóa ghi chú, blob hay thư E2E. Việc chặn link hết hạn (`410`) không phụ thuộc luồng này; link đã bị dọn trả `404`.
 
 3. **Chi tiết cài đặt & tối ưu (Chương 3)**
    - **Không tải lên/mã hóa lại blob khi chia sẻ E2E**: thay vì mã hóa lại file tới 50 MiB cho từng người nhận, người gửi chỉ bọc lại `NK` (32 byte → gói 60 byte base64url = 80 ký tự + `eph_pk` 43 ký tự + `msg_id` 22 ký tự), giảm gần như 100% chi phí lưu trữ và băng thông gửi (so sánh với nhân bản file 50 MiB).
@@ -235,13 +235,15 @@ Theo mục 2.2 PDF, báo cáo PDF cuối cùng gồm 6 chương chính:
    - **Hạn chế về xác thực người gửi** trong Ephemeral-Static X25519 (đã công khai rõ trong thiết kế và hiển thị cảnh báo ở lệnh `inbox`).
 
 5. **Kiểm thử (Chương 5 — chủ trì tổng hợp)**
-   - Phần test riêng của TV4 (**25 test case** hiện có):
+   - Phần test riêng của TV4 (**51 test case** hiện có):
      - `test/crypto/test_e2e.cpp` (**10 case**): hằng số giao thức, `msg_id`, tương thích RFC 7748 + HKDF, round-trip toàn luồng, mỗi lần chia sẻ một khóa phiên mới, chặn bên thứ 3/gói bị sửa, tách `InvalidArgument` vs `MalformedData`, wire format, `verify_fingerprint` & phát hiện MITM.
      - `test/server/test_D2.cpp` (**7 case**): tra khóa & tự kiểm tra fingerprint, vòng đời E2E + cascade delete, chặn IDOR/pending note/người nhận lạ/trùng `msg_id`, kiểm tra JWT/media type/payload, lỗi DB trả `500`, sắp xếp mới nhất trước & chặn blob hỏng, tích hợp end-to-end với JWT thật của `A2`.
      - `test/client/test_D2_CLI.cpp` (**8 case**): round-trip send/inbox/receive, từ chối người nhận lạ/ghi chú người khác, TOFU lần đầu & ghi nhớ, phát hiện khóa công khai bị tráo, `known_keys.json` hỏng không coi như lần đầu, gói/blob bị sửa không để lại file đích, người gửi không chọn được đường dẫn lưu, chặn response độc hại từ server.
+     - `test/server/test_C3b.cpp` (**7 case**): chỉ xóa link quá thời gian giữ thêm, link hủy/hết lượt xóa theo hạn của chính nó, không đụng ghi chú/blob/thư E2E, lỗi DB, dọn khi khởi động & theo chu kỳ, dừng ngay, `410` rồi `404`.
+     - `test/e2e/test_e2e_app.cpp` (**19 case**, công việc `T`): chạy tệp thực thi `server` và `client` thật, chia 4 nhóm theo mục 2.1 PDF — xác thực (4), mã hóa (5), giới hạn truy cập (6), đầu-cuối (4); xem `docs/T-kiem-thu.md`.
    - **Nhiệm vụ tổng hợp toàn nhóm**:
-     - Chạy lại `ctest` trên bản code đóng băng cuối cùng (lưu ý `build/Testing/Temporary/LastTest.log` hiện tại là từ 23/12, **đã cũ**).
-     - Lập bảng tổng kết số lượng test & trạng thái Pass/Fail (hiện tại repo có **16 file test, 140 test case**: 3 toolchain + 15 TV1 + 81 TV2 + 16 TV3 + 25 TV4).
+     - Chạy lại `ctest` trên bản code đóng băng cuối cùng (không dùng lại `LastTest.log` của các lần build cũ).
+     - Lập bảng tổng kết số lượng test & trạng thái Pass/Fail (hiện tại repo có **18 file test, 168 test case**: 3 toolchain + 15 TV1 + 81 TV2 + 18 TV3 + 51 TV4; trên Windows chạy **167** vì `SessionStore.FileIsOwnerOnly` chỉ biên dịch trên POSIX).
      - Đính kèm kết quả chạy mẫu/ảnh chụp màn hình ngắn (nếu muốn trực quan).
 
 6. **Sơ đồ TV4 cần vẽ**
@@ -251,15 +253,15 @@ Theo mục 2.2 PDF, báo cáo PDF cuối cùng gồm 6 chương chính:
 7. **Ghép báo cáo, Chương 6 & đóng gói nộp bài (`R`)**
    - Ghép và biên tập thống nhất giọng văn, thuật ngữ, mục lục, đánh số hình/bảng/tài liệu tham khảo (kể cả OWASP Secure Coding Practices, NIST SP 800-38D, RFC 5869, RFC 7748, RFC 9106, RFC 4648).
    - Soát lại toàn bộ PDF để chắc chắn **không lọt đoạn mã nguồn nào**.
-   - Tổng hợp Chương 6 (TLS, chữ ký xác thực người gửi E2E, thu hồi JWT, chuẩn hóa Unicode mật khẩu, đổi mật khẩu qua `UK`, xóa từng thư hộp thư E2E, `revoke`/`--require-auth`/`auto-cleanup` nếu chưa kịp merge, CI/GUI/fuzzing).
-   - Kiểm tra build sạch từ bản clone mới, cập nhật `README.md`, đóng gói `<MSSV1-MSSV2-MSSV3-MSSV4>.zip` đúng cấu trúc: `project_02_source/`, `project_02_report/`, `project_02_test/`.
+   - Tổng hợp Chương 6 (TLS, chữ ký xác thực người gửi E2E, thu hồi JWT, chuẩn hóa Unicode mật khẩu, đổi mật khẩu qua `UK`, xóa từng thư hộp thư E2E, đặt thời hạn cho ghi chú, CI/GUI/fuzzing).
+   - Kiểm tra build sạch từ bản clone mới, kiểm tra lại `README.md`, đóng gói `<MSSV1-MSSV2-MSSV3-MSSV4>.zip` đúng cấu trúc: `project_02_source/`, `project_02_report/`, `project_02_test/`.
 
 ---
 
 ## 6. Danh sách kiểm tra trước khi chốt bản báo cáo cuối
 
-- [ ] Quyết định trạng thái cuối cho **`C3a` (`revoke`, `--require-auth`)** và **`C3b` (tự động xóa dữ liệu hết hạn)**: merge & test xong trước khi đóng băng tính năng, hoặc ghi rõ vào Chương 6.
-- [ ] Cập nhật `README.md` (hiện chỉ có `test`) với hướng dẫn build/chạy nhanh.
+- [x] Trạng thái cuối của **`C3a` (`revoke`, `--require-auth`)** và **`C3b` (tự động xóa dữ liệu hết hạn)**: đã merge vào `main` và pass test.
+- [x] Cập nhật `README.md` với hướng dẫn build/chạy nhanh.
 - [ ] Chạy lại toàn bộ `ctest` trên commit cuối cùng và cập nhật số lượng test thực tế vào Chương 5.
 - [ ] (Khuyến khích) Đo nhanh 1–2 số liệu thực tế cho Chương 3: thời gian/bộ nhớ mã hóa file lớn (vd. 10 MiB / 50 MiB) và so sánh dung lượng gói E2E (145 ký tự base64url của `msg_id` + `eph_pk` + `wrapped_nk`) với nhân bản file gốc.
 - [ ] Rà soát PDF cuối: **không có đoạn code**, đủ tên + phiên bản thư viện/compiler, đủ sơ đồ kiến trúc & luồng, đủ 4 nhóm kiểm thử theo PDF mục 2.1.
