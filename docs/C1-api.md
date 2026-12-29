@@ -64,7 +64,7 @@ Cần JWT; chỉ chủ ghi chú (đã upload blob) được tạo link.
 
 Server sinh `share_id` ngẫu nhiên 128 bit; client không chọn được giá trị này.
 
-Lỗi: `400` (body hoặc ID sai), `401`, `404` (không có ghi chú hoặc không phải chủ), `500`.
+Lỗi: `400` (body hoặc ID sai), `401`, `404` (không có ghi chú hoặc không phải chủ), `415` (`Content-Type` không phải JSON), `500`.
 
 ### `GET /s/{share_id}`
 
