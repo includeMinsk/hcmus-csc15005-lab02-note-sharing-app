@@ -27,3 +27,5 @@ target_link_libraries(lab02_tests PRIVATE
 
 include(GoogleTest)
 gtest_discover_tests(lab02_tests)
+
+add_subdirectory(e2e)
