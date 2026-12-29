@@ -432,11 +432,10 @@ namespace client
         else
             probe_directory_writable(fs::u8path("."));
 
-        ApiClient api(link.server_url); // khong set_token
+        ApiClient api(link.server_url); // chi gan token khi trung server da dang nhap
         if (session != nullptr && !session->token.empty() &&
             normalize_origin(session->server_url) == normalize_origin(link.server_url))
         {
-            // Doi ten ham/field cho khop api_client.h va session_store.h cua nhom.
             api.set_token(session->token);
         }
         const ApiResponse res = api.request_ok("GET", "/s/" + link.share_id);

@@ -640,6 +640,12 @@ namespace server_api
                             send_error(res, 400, "invalid_id", "note_id khong dung dinh dang.");
                             return;
                         }
+                        if (!has_json_content_type(req))
+                        {
+                            send_error(res, 415, "unsupported_media_type",
+                                       "Yeu cau phai co Content-Type application/json.");
+                            return;
+                        }
                         const json body = json::parse(req.body, nullptr, false);
                         if (!body.is_object() || !body.contains("expires_in") ||
                             !body["expires_in"].is_number_unsigned() ||
