@@ -26,7 +26,7 @@ Sau đó mở lại terminal để nhận biến mới.
 
 ## 2. Biên dịch
 
-Mở PowerShell tại thư mục gốc của dự án:
+Mở PowerShell tại thư mục project_02_source(thư mục project_02_test phải nằm cạnh nó):
 
 ```powershell
 cmake --preset windows
@@ -148,8 +148,9 @@ Kết quả mong đợi trên Windows: 167 test đều đạt. Chỉ chạy test
 | `crypto/` | Thư viện mật mã dùng chung, bọc OpenSSL |
 | `client/` | Chương trình dòng lệnh |
 | `server/` | HTTP API, SQLite, lưu blob, dọn link hết hạn |
-| `test/` | Unit test, test tích hợp, test đầu-cuối (`test/e2e`) |
-| `docs/` | Thiết kế, đặc tả API, hướng dẫn build và báo cáo |
+| `docs/` | Thiết kế, đặc tả API, hướng dẫn build|
+
+Hai thư mục nằm cạnh project_02_source/: project_02_test/ (unit test, test tích hợp, test đầu-cuối trong e2e/) và project_02_report/ (báo cáo).
 
 Thư viện: OpenSSL 3.5.10, cpp-httplib 0.71.0, SQLite 3.55.0, jwt-cpp 0.7.3, CLI11 2.7.2, nlohmann-json 3.12.0, GoogleTest 1.18.0. Phiên bản được ghim trong `vcpkg.json`.
 
